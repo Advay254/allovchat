@@ -81,7 +81,10 @@ func (a *App) migrate(ctx context.Context) error {
 	if _, err := a.db.Exec(ctx, syncSchema); err != nil { // see sync.go
 		return err
 	}
-	_, err := a.db.Exec(ctx, msgxSchema) // see msgx.go
+	if _, err := a.db.Exec(ctx, msgxSchema); err != nil { // see msgx.go
+		return err
+	}
+	_, err := a.db.Exec(ctx, linksSchema) // see links.go
 	return err
 }
 
