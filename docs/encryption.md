@@ -44,7 +44,7 @@ The additional authenticated data (AAD) binds each blob to its place, so the ser
 | Recovery code, sealed with MK | `allovchat-vault-v1\|rc-display\|<account id>` |
 | A chat key | `allovchat-vault-v1\|key\|<account id>\|<link or chat>\|<id>` |
 
-The account id comes from `GET /api/vault`. `test/vault.mjs` is a complete working reference for all of this.
+The account id comes from `GET /api/vault`.
 
 ### Password change
 
