@@ -158,7 +158,7 @@ func randAlias() string {
 	return adjs[mrand.IntN(len(adjs))] + " " + birds[mrand.IntN(len(birds))]
 }
 
-const activeLink = `SELECT l.id, l.label, l.welcome, l.about, l.ttl_hours, l.pubkey FROM links l JOIN owners o ON o.id=l.owner_id WHERE l.slug=$1 AND l.active AND NOT o.disabled`
+const activeLink = `SELECT l.id, l.label, l.welcome, l.about, l.ttl_hours, l.pubkey FROM links l JOIN owners o ON o.id=l.owner_id WHERE l.slug=$1 AND l.active AND NOT o.disabled AND (l.expires_at IS NULL OR l.expires_at > now()) AND (NOT l.one_time OR l.used_at IS NULL)`
 
 func (a *App) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/public", a.publicInfo)
@@ -178,6 +178,7 @@ func (a *App) apiRoutes(mux *http.ServeMux) {
 	a.threadRoutes(mux, "/api/l/{slug}", a.visitorThread)
 	a.featureRoutes(mux)
 	a.msgxRoutes(mux)
+	a.linksRoutes(mux)
 	a.pushRoutes(mux)
 }
 
@@ -199,6 +200,7 @@ func (a *App) owner(w http.ResponseWriter, r *http.Request) (int64, bool) {
 		fail(w, 401, "Please sign in")
 		return 0, false
 	}
+	a.touchSession(r)
 	return id, true
 }
 
@@ -516,6 +518,16 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// A repeat of a request that already worked (lost response, double tap) is answered first, so it also works
+	// after a one-time link has been used.
+	if hex32.MatchString(in.Token) {
+		var have int
+		if a.db.QueryRow(ctx, `SELECT 1 FROM threads t JOIN links l ON l.id=t.link_id WHERE l.slug=$1 AND t.token_hash=$2 AND t.expires_at>now()`, slug, sha256hex(in.Token)).Scan(&have) == nil {
+			a.setCookie(w, "v_"+slug, in.Token, 7*86400, false)
+			jsonOut(w, 200, map[string]any{"ok": true})
+			return
+		}
+	}
 	var lid int64
 	var label, welcome, about, lkey string
 	var ttl int
@@ -586,6 +598,16 @@ func (a *App) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
+	// A one-time link takes its single chat here. The row lock makes two guests arriving together safe: only one gets in.
+	var oneTime bool
+	if err = tx.QueryRow(ctx, `UPDATE links SET used_at = CASE WHEN one_time THEN now() ELSE used_at END WHERE id=$1 AND (NOT one_time OR used_at IS NULL) RETURNING one_time`, lid).Scan(&oneTime); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			fail(w, 404, "This link isn't active")
+		} else {
+			a.fail500(w, "start link", err)
+		}
+		return
+	}
 	var tid int64
 	err = tx.QueryRow(ctx, `INSERT INTO threads(link_id,token_hash,alias,owner_alias,vid_hash,expires_at,e2e,pub_v) SELECT $1,$2,$3,$4,$5, now()+make_interval(hours => LEAST(ttl_hours,168)), $6, $7 FROM links WHERE id=$1 ON CONFLICT (link_id, token_hash) DO NOTHING RETURNING id`, lid, th, al, oal, vid, secure, pubv).Scan(&tid)
 	if errors.Is(err, pgx.ErrNoRows) { // a parallel copy of this request created it first
