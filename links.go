@@ -18,7 +18,7 @@ const linksSchema = `
 ALTER TABLE links ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS one_time BOOLEAN NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS used_at TIMESTAMPTZ;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS label TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS last_used TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(owner_id) WHERE owner_id IS NOT NULL;
-`
+` + devSchema
 
 var lifetimeOK = map[int]bool{0: true, 1: true, 6: true, 24: true, 72: true, 168: true, 720: true}
 
@@ -30,6 +30,7 @@ func (a *App) linksRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions/revoke", a.sessionRevoke)
 	mux.HandleFunc("POST /api/sessions/revoke-others", a.sessionsRevokeOthers)
 	mux.HandleFunc("POST /api/sessions/label", a.sessionLabel)
+	a.devRoutes(mux)
 }
 
 // linkRows returns each link with its chat counts, in one query. unread counts what guests wrote that the owner hasn't opened.
