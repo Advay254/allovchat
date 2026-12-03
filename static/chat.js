@@ -20,7 +20,7 @@
     if (window._es) window._es.close();
     clearInterval(window._exp);
     root.textContent = '';
-    let st = null, key = null, tTimer = 0, lastTyped = 0, rev = null, online = false, typingOn = false, defDone = false, unseen = 0;
+    let st = null, key = null, keyState = 'present', tTimer = 0, lastTyped = 0, rev = null, online = false, typingOn = false, defDone = false, unseen = 0;
     const pend = [], failed = [], viaLink = base.indexOf('/api/l/') === 0, saved = base.indexOf('/api/m/') === 0, other = side === 'o' ? 'v' : 'o';
     // Privacy mode works both ways: someone who hides their own activity doesn't see the other person's either.
     const quiet = () => !!(st && st.privacy);
@@ -56,13 +56,20 @@
       key = null;
       if (!st.e2e || !window.e2e.ok) return;
       const mine = side === 'o' ? e2e.K.get('link:' + st.link_id) : e2e.K.get('g:' + st.slug), theirs = side === 'o' ? st.gpub : st.lpub;
-      if (!mine || !mine.priv || !theirs) return;
-      try { key = await e2e.shared(mine.priv, theirs); } catch (e) { key = null; }
+      if (mine && mine.priv && theirs) { try { key = await e2e.shared(mine.priv, theirs); } catch (e) { key = null; } }
+      keyState = key ? 'present' : await whyMissing();
+    };
+    // present: the key is on this device. restorable: only in the account's key vault. missing: nowhere this account can reach.
+    const keyRef = () => (side === 'o' ? ['link', st.link_id] : saved ? ['chat', Number(base.split('/')[3])] : null);
+    const whyMissing = async () => {
+      const r = keyRef();
+      if (!r || !window.vault || !vault.ok) return 'missing';
+      return vault.keyState(r[0], r[1], false);
     };
     const dec = async (body, s, ctx) => {
       if (!st.e2e) return body;
-      if (!key) return '[Encrypted. The key isn\'t on this device]';
-      try { return await e2e.open(key, body, s, ctx); } catch (e) { return '[Couldn\'t decrypt this message]'; }
+      if (!key) return '';
+      try { return await e2e.open(key, body, s, ctx); } catch (e) { return "Couldn't decrypt this message. It may be damaged, or sent with a different key."; }
     };
     const timeLine = () => st ? 'Ends in ' + left(Math.max(new Date(st.expires_at) - Date.now(), 0)) : '';
     const paintNote2 = () => { n2.textContent = timeLine(); if (quiet()) n2.append($('span', 'pv', ' \u00b7 Privacy on (works both ways)')); };
@@ -72,7 +79,7 @@
       nIc.innerHTML = ico(ok ? 'lock' : 'shield', 16);
       n1.textContent = '';
       if (ok) n1.append($('span', 'long', 'End-to-end encrypted. Only you and the other person can read this chat.'), $('span', 'short', 'End-to-end encrypted'));
-      else if (st.e2e) n1.textContent = "This chat is encrypted, but its key isn't on this device. Open your return link on the device where you started it.";
+      else if (st.e2e) n1.textContent = keyState === 'restorable' ? 'Locked here. Your key is saved in your account and can be restored.' : "Locked here. This chat's key isn't on this device.";
       else n1.textContent = "End-to-end encryption isn't active in this chat.";
       nVer.hidden = !ok;
       paintNote2();
@@ -186,18 +193,43 @@
       return f;
     };
 
+    // Shown instead of the messages when this device has no key for an encrypted chat, with what can be done about it.
+    const keyPanel = () => {
+      const p = $('div', 'keypanel'), ic = $('span', 'kp-ic'), btn = $('button', 'btn');
+      ic.innerHTML = ico('lock', 28); p.setAttribute('role', 'status');
+      p.append(ic, $('b', null, "Can't read this chat on this device"));
+      if (keyState === 'restorable') {
+        p.append($('p', null, "The messages are safe. The key for this chat is saved in your account's key vault, but this device doesn't have it yet."), btn);
+        btn.textContent = 'Restore keys';
+        btn.onclick = async () => {
+          btn.setAttribute('aria-busy', 'true');
+          const got = await vaultui.restore();
+          btn.removeAttribute('aria-busy');
+          await setupKey(); // even if nothing new arrived, the key may be here now
+          if (key) await load();
+          else if (!got) render();
+        };
+      } else if (viaLink) {
+        p.append($('p', null, "This chat was started in another browser, or this browser's saved data was cleared. The messages are still encrypted and safe. Open your return link on the device where you started it."), $('p', null, 'Next time, create an account to keep a chat on every device.'));
+      } else {
+        p.append($('p', null, "No copy of this chat's key reached your account's key vault, so it can't be read here or on any other device. If the browser that made it still has it, sign in there once and the key backs up by itself."), $('p', null, saved ? 'New chats you save are backed up automatically.' : 'Chats on links made from now on are backed up automatically.'));
+      }
+      return p;
+    };
+
     const render = () => {
       title.textContent = st.peer; online = !!st.online && !st.privacy;
       const na = avatar(st.peer, 40); head.replaceChild(na, av); av = na;
       renderNote();
       msgs.textContent = ''; msgs.append(typing, jumpWrap); typing.hidden = true; pend.length = 0; unseen = 0;
-      st.messages.forEach((m) => msgs.insertBefore(bubble(m, false), typing));
+      if (st.e2e && !key) msgs.insertBefore(keyPanel(), typing);
+      else st.messages.forEach((m) => msgs.insertBefore(bubble(m, false), typing));
       failed.forEach((p) => { msgs.insertBefore(p.row, typing); pend.push(p); }); // unsent messages stay put across a refresh
       bottom(false); paintJump();
       revealBtn.hidden = st.status !== 'open';
       revealBtn.lastChild.textContent = st.reveal.done ? 'Contact' : 'Reveal';
       foot.textContent = ''; hint.hidden = true;
-      if (st.status === 'open') foot.append(hint, st.e2e && !key ? $('p', 'fine center', "You can't send or read messages here without this chat's key.") : composer());
+      if (st.status === 'open') foot.append(hint, st.e2e && !key ? $('p', 'fine center', 'Sending is off until this chat\'s key is back on this device.') : composer());
       else if (st.status === 'pending' && side === 'o') {
         const bar = $('div', 'bar-note'), a = $('button', 'btn sm', 'Accept'), bl = $('button', 'btn soft sm', 'Block'), r = $('div', 'row');
         a.onclick = async () => { if (await act('/accept')) window.dispatchEvent(new Event('chat:accepted')); }; bl.onclick = blockSheet; r.append(bl, a);
@@ -363,6 +395,7 @@
     es.onmessage = async (ev) => {
       const d = JSON.parse(ev.data);
       if (d.t === 'msg') {
+        if (st && st.e2e && !key) return; // the panel explains why; the messages are still there once the key is restored
         if (d.side === side) {
           const k = d.cid ? pend.findIndex((p) => p.cid === d.cid) : -1;
           if (k > -1) { const p = pend[k]; drop(p); p.row.dataset.id = d.id; p.row.firstChild.classList.remove('pend', 'failed'); const fa = p.row.querySelector('.fail-actions'); if (fa) fa.remove(); setMeta(p, 'Sent'); return; }
