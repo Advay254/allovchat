@@ -26,12 +26,13 @@ function lockout(sec){
     b.textContent='Try again in '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0');s--;setTimeout(tick,1000)};
   tick();
 }
+$('forgot').onclick=()=>vaultui.recoverSheet({username:$('au').value,onDone:()=>location.reload()});
 $('af').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;$('aerr').hidden=true;const b=$('abtn');b.setAttribute('aria-busy','true');
   const body=mode==='login'?{username:$('au').value,password:$('ap').value,turnstile:tsTok}:{username:$('au').value,password:$('ap').value};
   try{
     const r=await fetch('/api/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const j=await r.json().catch(()=>({}));
-    if(r.ok){location.reload();return}
+    if(r.ok){await vaultui.afterAuth(body.password);location.reload();return}
     b.removeAttribute('aria-busy');
     if(r.status===429&&j.retry_after){lockout(j.retry_after)}
     else if(j.challenge){showChallenge(j.site);$('aerr').textContent=j.error;$('aerr').hidden=false}
@@ -60,7 +61,7 @@ async function ensureKeys(ls){
     const make=async()=>{
       let ent=e2e.K.get('link:'+l.id);
       if(!ent){const p=await e2e.newPair();ent={priv:p.priv,pub:p.pub};e2e.K.set('link:'+l.id,ent)}
-      try{await api('/api/links/'+l.id+'/key',{pub:ent.pub});l.pubkey=ent.pub}catch(er){}
+      try{await api('/api/links/'+l.id+'/key',{pub:ent.pub});l.pubkey=ent.pub;vault.backup('link',l.id,ent)}catch(er){}
     };
     // The lock stops two open tabs from each making a different key for the same link.
     if(navigator.locks)await navigator.locks.request('e2e-link-'+l.id,make);else await make();
@@ -94,10 +95,10 @@ async function preview(t){
   if(!t.e2e)return t.preview;
   try{
     const own=t.role==='owner',ent=own?e2e.K.get('link:'+t.link_id):e2e.K.get('g:'+t.slug),theirs=own?t.gpub:t.lpub;
-    if(!ent||!ent.priv)return 'Encrypted message';
+    if(!ent||!ent.priv)return 'Locked on this device';
     const ck=t.id+'|'+theirs;let k=kc.get(ck);if(!k){k=await e2e.shared(ent.priv,theirs);kc.set(ck,k)}
     return await e2e.open(k,t.preview,t.last_side)
-  }catch(e){return 'Encrypted message'}
+  }catch(e){return 'Locked on this device'}
 }
 let inflight=false;
 async function loadChats(){
@@ -248,7 +249,14 @@ async function loadSettings(){
   let n=0;try{n=(await api('/api/blocks')).count}catch(e){}
   const bl=el('button','btn soft sm','Clear');bl.onclick=()=>confirmSheet('Clear blocked guests?','They will be able to start chats with you again.','Clear all',async()=>{await api('/api/blocks/clear',{});loadSettings()});
   row('Blocked guests',n?n+(n===1?' person':' people'):'Nobody blocked',n?bl:null);
-  const so=el('button','btn soft sm','Log out');so.onclick=async()=>{await push.disable({kind:'owner'}).catch(()=>{});await api('/api/logout',{});location.reload()};
+  // Chat keys and your recovery code
+  let vs='unsupported';try{vs=await vault.state()}catch(e){}
+  if(vs==='locked'||vs==='none'){const un=el('button','btn sm',vs==='none'?'Turn on':'Unlock');un.onclick=async()=>{if(await vaultui.ensure()){await vault.syncKeys().catch(()=>{});loadSettings();loadLinks();loadChatsSoon()}};
+    row('Chat keys',vs==='none'?'Not backed up yet. Back them up to read your chats on any device':'Locked on this device. Unlock them with your password',un)}
+  if(vs==='ready'||vs==='locked'){
+    const sc=el('button','btn soft sm','Show');sc.onclick=()=>vaultui.viewCodeSheet();row('Recovery code','The code that gets you back in if you forget your password',sc);
+    const cp=el('button','btn soft sm','Change');cp.onclick=()=>vaultui.changePasswordSheet();row('Password','Change it without losing any chats',cp)}
+  const so=el('button','btn soft sm','Log out');so.onclick=async()=>{so.setAttribute('aria-busy','true');await push.disable({kind:'owner'}).catch(()=>{});await vault.lock();await api('/api/logout',{});location.reload()};
   row('Signed in as '+me,null,so);
   stagger(box);
 }
@@ -258,7 +266,8 @@ async function boot(){
   if(pub.announcement){$('banner').textContent=pub.announcement;$('banner').hidden=false}
   $('switch').hidden=!pub.registration_open;
   try{me=(await api('/api/me')).username;$('shell').hidden=false;buildTabs();placeholder();
-    $('threads').append(skel(3));loadHome();loadChats();poll();push.sync({kind:'owner'})}
+    $('threads').append(skel(3));loadHome();loadChats();poll();push.sync({kind:'owner'});
+    vaultui.boot().then(r=>{if(r&&r.restored){loadLinks();loadChatsSoon()}})}
   catch(e){$('auth').hidden=false}
 }
 // After the first chat you accept, offer alerts once. The prompt only appears if they tap the button.
