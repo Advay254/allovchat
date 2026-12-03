@@ -29,7 +29,7 @@
 
   const json = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
   const offlineErr = () => json({ error: "You're offline. Try again when you're connected." }, 503);
-  const signedOut = async () => { await wipe(); A.signedOut(); };
+  const signedOut = async () => { await wipe(); try { if (window.vault) await vault.wipeLocal(); } catch (e) {} A.signedOut(); };
   const timed = (url, init, ms) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); return realFetch(url, { ...init, signal: c.signal }).finally(() => clearTimeout(t)); };
   const withAuth = (init) => { const h = new Headers((init && init.headers) || {}); h.set('Authorization', 'Bearer ' + TOKEN); return { ...init, headers: h }; };
 
@@ -66,6 +66,15 @@
     }
   };
 
+  // The key vault is never kept in the local copy: it must be current, and it is only useful online.
+  const VAULT = /^\/api\/vault(?:[\/?]|$)/;
+  const live = async (url, init) => {
+    try { const r = await timed(BASE + url, withAuth(init), 9000); if (r.status === 401) await signedOut(); return r; }
+    catch (e) { return offlineErr(); }
+  };
+  // Password and recovery answers use 401 for "wrong password" and "wrong code", which must not sign the app out.
+  const SOFT401 = /^\/api\/vault\/(?:password|recover\/)/;
+
   const post = async (url, init) => {
     if (url === '/api/logout') {
       try { await timed(BASE + '/api/app/logout', withAuth({ ...init, method: 'POST' }), 5000); } catch (e) {}
@@ -75,7 +84,7 @@
     const send = /^\/api\/(?:t|m)\/\d+\/send$/.test(url);
     try {
       const r = await timed(BASE + url, withAuth(init), send ? 15000 : 20000);
-      if (r.status === 401) await signedOut();
+      if (r.status === 401 && !SOFT401.test(url)) await signedOut();
       else if (r.ok && url === '/api/account/delete') await signedOut();
       return r;
     } catch (e) {
@@ -90,7 +99,7 @@
     const url = typeof input === 'string' ? input : input && input.url;
     if (typeof url !== 'string' || url.indexOf('/api/') !== 0) return realFetch(input, init);
     const method = ((init && init.method) || 'GET').toUpperCase();
-    return method === 'GET' ? cachedGet(url, init) : post(url, init);
+    return method === 'GET' ? (VAULT.test(url) ? live(url, init) : cachedGet(url, init)) : post(url, init);
   };
 
   // ---- live updates: the browser's EventSource can't send a token, so this one does the same job with fetch ----
