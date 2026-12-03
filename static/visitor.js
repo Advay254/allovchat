@@ -39,7 +39,21 @@ $('sf').onsubmit=async e=>{e.preventDefault();if(busy)return;$('serr').hidden=tr
   finally{b.removeAttribute('aria-busy');busy=false}};
 
 // Optional: keep this chat in an account so closing the tab never loses it.
-async function claim(){await api('/api/l/'+slug+'/claim',{});haptic('success');toast('Saved. Find it under Chats in your account.');const c=document.querySelector('.save-card');if(c)c.remove()}
+// The chat's key goes into the account's key vault in the same request, so a saved chat can be read on any device.
+async function claim(){
+  if(!(await vaultui.ensure())){toast("Couldn't back up this chat's key, so it was not saved. Try again.");return false}
+  const st=await api('/api/l/'+slug+'/state'),ent=e2e.K.get('g:'+slug);
+  const cid=(await api('/api/l/'+slug+'/chat-id')).id;
+  let body={};
+  if(st.e2e){
+    if(!ent||!ent.priv){toast("This browser doesn't have this chat's key, so it can't be saved.");return false}
+    body.key=await vault.sealKey('chat',cid,ent);
+  }
+  await api('/api/l/'+slug+'/claim',body);
+  if(body.key)e2e.K.set('synced',[...new Set([...(e2e.K.get('synced')||[]),'g:'+slug])]);
+  haptic('success');toast('Saved. Find it under Chats in your account.');
+  const c=document.querySelector('.guest-banner');if(c)c.remove();
+  return true}
 function authSheet(){
   let mode=pub.registration_open?'register':'login';
   sheet('Save this chat',(box,close)=>{
@@ -49,18 +63,22 @@ function authSheet(){
     const set=()=>{t.textContent=mode==='register'?'Create an account to pick this chat up again on any device. Your name in the chat stays a temporary alias.':'Log in to save this chat to your account.';ok.textContent=mode==='register'?'Create account and save':'Log in and save';sw.textContent=mode==='register'?'I already have an account':'Create an account instead';sw.hidden=!pub.registration_open;p.autocomplete=mode==='register'?'new-password':'current-password'};
     sw.onclick=()=>{mode=mode==='register'?'login':'register';set()};set();
     f.onsubmit=async e=>{e.preventDefault();err.hidden=true;ok.setAttribute('aria-busy','true');
-      try{await api('/api/'+mode,{username:u.value,password:p.value});await claim();close()}
+      try{await api('/api/'+mode,{username:u.value,password:p.value});close();await vaultui.afterAuth(p.value);await claim()}
       catch(er){ok.removeAttribute('aria-busy');err.textContent=er.message;err.hidden=false;shake(f)}};
     f.append(u,p,err,ok);box.append(t,f,sw);
   });
 }
-async function offerSave(){
+// Honest and always there for a guest whose chat isn't saved: without an account, this chat exists only on this device.
+// "Hide" lasts for this browser session only. It comes back the next time the page is opened.
+async function banner(){
   let st;try{st=await api('/api/l/'+slug+'/state')}catch(e){return}
-  if(st.saved||localStorage.getItem('nosave_'+slug))return;
-  const card=el('div','save-card'),row=el('div','row'),yes=el('button','btn sm','Save to account'),no=el('button','btn soft sm','Not now');
-  card.append(el('b',null,'Keep this chat if you close the tab?'),el('p','fine','Optional. Save it to an account to pick it up again. To read it on another device you will also need the chat key from Copy return link.'));
-  yes.onclick=async()=>{try{await api('/api/me');await claim()}catch(e){if(e.status===401)authSheet();else toast(e.message)}};
-  no.onclick=()=>{localStorage.setItem('nosave_'+slug,'1');card.remove()};
+  if(st.saved||sessionStorage.getItem('hidebanner_'+slug))return;
+  let signedIn=false;try{await api('/api/me');signedIn=true}catch(e){}
+  const card=el('div','guest-banner'),row=el('div','row'),yes=el('button','btn sm',signedIn?'Save to my account':'Create an account'),no=el('button','btn soft sm','Hide for now');
+  card.setAttribute('role','note');
+  card.append(el('p',null,'This chat only exists on this device. Create an account to keep it everywhere.'));
+  yes.onclick=async()=>{if(signedIn){try{await claim()}catch(e){toast(e.message)}}else authSheet()};
+  no.onclick=()=>{sessionStorage.setItem('hidebanner_'+slug,'1');card.remove()};
   row.append(yes,no);card.append(row);
   const head=$('chatview').querySelector('.chat-head');if(head)head.after(card);
 }
@@ -78,7 +96,7 @@ async function offerPush(){
     const head=$('chatview').querySelector('.chat-head');if(head)head.after(card);else done();
   });
 }
-async function offers(){await offerPush();await offerSave()}
+async function offers(){banner();await offerPush()}
 async function boot(){
   importFragment();
   try{pub=await api('/api/public');document.title=pub.name+': private chat'}catch(e){}

@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/ui.css">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/vault.css">
 </head>
 <body>
 <div class="auth">
@@ -19,15 +20,34 @@
 <label class="field">Password<input id="p" type="password" autocomplete="current-password" required></label>
 <p id="err" class="err" role="alert" hidden></p>
 <button class="btn wide" id="go">Sign in</button>
+<p class="fine center" style="margin:0"><button type="button" id="forgot" class="linkbtn">Forgot your password? Use your recovery code</button></p>
 <p class="fine center" style="margin:0">No account yet? Create one on your server's website, then sign in here.</p>
 </form>
 </div>
+<script src="/static/ui.js"></script>
+<script src="/static/brand.js"></script>
+<script src="/static/vault.js"></script>
+<script src="/static/vaultui.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const A = window.AndroidApp;
 $('srv').value = (A && A.lastServer()) || '';
 const show = (m) => { $('err').textContent = m; $('err').hidden = false; };
 let busy = false;
+// The address as typed, made into an origin, or null with a message shown.
+function serverOrigin() {
+  let url = $('srv').value.trim();
+  if (!/^[a-z]+:\/\//i.test(url)) url = 'https://' + url;
+  let u; try { u = new URL(url); } catch (x) { show('That does not look like a web address.'); return null; }
+  if (u.protocol !== 'https:') { show('Use an address that starts with https://. The app only connects over a secure connection.'); return null; }
+  return u.origin;
+}
+$('forgot').onclick = () => {
+  $('err').hidden = true;
+  const o = serverOrigin(); if (!o) return;
+  vaultui.useServer(o);
+  vaultui.recoverSheet({ username: $('u').value });
+};
 function lockout(sec) {
   const b = $('go'); b.disabled = true; let s = sec;
   const tick = () => { if (s <= 0) { b.disabled = false; b.textContent = 'Sign in'; $('err').hidden = true; return; } b.textContent = 'Try again in ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); s--; setTimeout(tick, 1000); };
@@ -49,7 +69,13 @@ $('f').onsubmit = async (e) => {
       r = await fetch(url + '/api/app/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('u').value, password: $('p').value }) });
       j = await r.json().catch(() => ({}));
     } catch (x) { show("Couldn't reach the server. Check your connection."); return; }
-    if (r.ok && j.token) { A.saveSession(url, j.token); location.replace('/app'); return; }
+    if (r.ok && j.token) {
+      A.saveSession(url, j.token);
+      // Unlock the key vault with the password just typed (or make one and show the recovery code). Never blocks signing in.
+      vaultui.useServer(url, j.token);
+      await vaultui.afterAuth($('p').value, { defer: true });
+      location.replace('/app'); return;
+    }
     if (r.status === 429 && j.retry_after) { lockout(j.retry_after); return; }
     if (j.challenge) { show('This server asks for a human check after many failed attempts. Sign in on its website once, then try again here.'); return; }
     show(j.error || 'Something went wrong. Please try again.');
