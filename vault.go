@@ -72,6 +72,12 @@ func (a *App) vaultRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/vault/keys", a.vaultKeysPut)
 	mux.HandleFunc("POST /api/vault/recover/open", a.vaultRecoverOpen)
 	mux.HandleFunc("POST /api/vault/recover/finish", a.vaultRecoverFinish)
+	// A guest's chat key is sealed for a specific chat, so before saving the chat to an account the browser asks which chat it is.
+	mux.HandleFunc("GET /api/l/{slug}/chat-id", func(w http.ResponseWriter, r *http.Request) {
+		if tid, _, ok := a.visitorThread(w, r); ok {
+			jsonOut(w, 200, map[string]any{"id": tid})
+		}
+	})
 }
 
 // vaultIn is the sealed material a client sends when it makes a vault or replaces its password copy.
@@ -451,7 +457,7 @@ func (a *App) recoverCheck(w http.ResponseWriter, r *http.Request, user, rcAuth 
 	return id, wrapped, stored, true
 }
 
-// vaultRecoverOpen checks the recovery proof and hands back the recovery copy of the master key,
+// vaultRecoverOpen checks the recovery proof and hands back the recovery copy of the master key and the account id,
 // which only the real recovery code can open.
 func (a *App) vaultRecoverOpen(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -461,11 +467,13 @@ func (a *App) vaultRecoverOpen(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	_, wrapped, _, ok := a.recoverCheck(w, r, in.Username, in.RCAuth)
+	id, wrapped, _, ok := a.recoverCheck(w, r, in.Username, in.RCAuth)
 	if !ok {
 		return
 	}
-	jsonOut(w, 200, map[string]any{"wrapped_rc": wrapped})
+	// The account id is part of what the sealed copy is bound to, and a person who is signed out has no other way to learn it.
+	// It is only returned to someone who proved they hold the recovery code.
+	jsonOut(w, 200, map[string]any{"id": id, "wrapped_rc": wrapped})
 }
 
 // vaultRecoverFinish sets a new password and a new recovery code in one step, and signs every device out.
