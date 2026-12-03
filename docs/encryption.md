@@ -1,6 +1,6 @@
 # Encryption and the key vault
 
-This document explains how allovchat keeps chats private, how a person can use the same account on more than one device, and where the protection stops. The server side of the key vault is in place. The browser and app code that uses it arrives in phase A1, so until then the web interface still keeps keys in one browser only, as the README describes.
+This document explains how allovchat keeps chats private, how a person can use the same account on more than one device, and where the protection stops. The key vault works end to end: the server stores it, and the web interface and the Android app use it (`static/vault.js` holds the logic, `static/vaultui.js` the screens).
 
 ## What protects a chat
 
@@ -88,10 +88,11 @@ All of these need a signed-in account, except the two recovery calls. Only GET a
 | `GET /api/vault/status` | Which links and chats have a sealed key |
 | `GET /api/vault/keys` | The sealed keys, for restoring on a new device |
 | `POST /api/vault/keys` | Store up to 20 sealed keys, all or nothing. Only for links the account owns or chats saved to it |
-| `POST /api/vault/recover/open` | Check the recovery proof, return the recovery copy |
+| `POST /api/vault/recover/open` | Check the recovery proof, return the recovery copy and the account id (the id is part of what the copy is bound to) |
+| `GET /api/l/{slug}/chat-id` | A guest's own chat id, so the chat key can be sealed for that chat before saving it to an account |
 | `POST /api/vault/recover/finish` | Set a new password and a new recovery code |
 
-Limits: 2 KB per sealed blob, 20 per request, 500 per account. The password iteration count must be between 200,000 and 5,000,000. New vaults use 600,000 unless the server sets `VAULT_KDF_ITER`. That default has not been measured on a mid-range Android WebView yet. It will be measured in phase A1 and adjusted, and because each vault stores its own count, changing it later is safe.
+Limits: 2 KB per sealed blob, 20 per request, 500 per account. The password iteration count must be between 200,000 and 5,000,000. New vaults use 600,000 unless the server sets `VAULT_KDF_ITER`. The client does not simply use that number. When it makes a vault or changes a password it times a short PBKDF2 run on the device and lowers the count if 600,000 would take longer than about a second, never below 200,000. It has not been measured on real Android hardware yet, only in a desktop browser, so check the sign-in time on your phone. Because each vault stores its own count, changing it later is safe.
 
 ## Where the protection stops
 
@@ -108,3 +109,11 @@ Be honest with yourself about these.
 ## Rolling out
 
 The new tables are additive, so a server running the older code keeps working against the same database. The only change to an existing endpoint is that `claim` now also accepts an optional `key` and returns the chat id.
+
+## On the device
+
+- **Master key.** After sign-in the master key is kept as a non-extractable key in IndexedDB (`allov-vault`), so page scripts can use it but not read it. Signing out removes it, and removes the chat keys the vault can give back. Keys that never reached the vault stay, so nothing is lost by signing out.
+- **Recovery code.** 160 random bits, shown as 8 groups of 4 (Crockford base32). It is shown when the vault is made and must be confirmed. If the person closes the sheet without confirming, it is shown again the next time the app or page opens, and Settings can show it any time after the password is entered again.
+- **Missing keys.** An encrypted chat with no key on the device shows a panel instead of messages: *restorable* offers "Restore keys" (asks for the password if the device is locked), *missing* explains that no copy exists. Guests on a link without an account are told to use their return link.
+- **Guests.** A chat that is not saved shows a banner saying it exists only on this device. It can be hidden for the current session only.
+- **Android.** Sign-in unlocks (or creates) the vault with the password just typed. The app never serves `/api/vault` from its offline copy, and a wrong current password or recovery code does not sign the app out.
