@@ -56,7 +56,7 @@ dependencies {
 val checkWebAssets = tasks.register("checkWebAssets") {
     doLast {
         val dir = file("src/main/assets/static")
-        val need = listOf("app.html", "app.js", "chat.js", "ui.js", "brand.js", "push.js", "native.js", "ux.js", "style.css", "ui.css", "app.css", "logo-mark.svg")
+        val need = listOf("app.html", "app.js", "chat.js", "ui.js", "brand.js", "vault.js", "vaultui.js", "push.js", "native.js", "perms.js", "ux.js", "style.css", "ui.css", "app.css", "vault.css", "perms.css", "logo-mark.svg")
         val missing = need.filter { !File(dir, it).exists() }
         if (!File(dir, "../setup.html").exists()) throw GradleException("assets/setup.html is missing")
         if (missing.isNotEmpty()) throw GradleException("The web interface is not bundled into the app. Missing in ${dir}: ${missing.joinToString()}. Copy ../static/. into it first (see android/README.md).")

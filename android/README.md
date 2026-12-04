@@ -19,8 +19,10 @@ address of yours the first time, then a username and password. After that it wor
 2. Download `allovchat.apk` from the run (or from the release) and open it on the phone. Android will ask you to allow
    installs from your browser or file manager once.
 3. Open the app, enter your server address (it must start with `https://`), your username and password.
-4. In **Settings**, turn on **Notifications**. Android asks for permission, and once for an exception from battery saving
-   so the connection survives while the phone sleeps.
+4. The first time the app opens it offers two permissions: notifications, and running in the background so the connection
+   survives while the phone sleeps. Both can be changed later under **Settings**, where each one shows its status and a
+   **Grant** button. If Android has stopped asking, the button opens the phone's settings for allovchat. **Stay connected**
+   is on by default. The always-on notification says one word: Connected, Reconnecting or Offline.
 
 Sign-ups happen on your server's website. The app signs in only.
 
