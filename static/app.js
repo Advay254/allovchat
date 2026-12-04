@@ -239,9 +239,10 @@ async function loadHome(){
 async function loadSettings(){
   const box=$('settings');box.textContent='';box.classList.add('stag');
   const row=(title,sub,right)=>{const r=el('div','row-item static'),m=el('div','grow');m.append(el('b',null,title));if(sub)m.append(el('div','fine',sub));r.append(m);if(right)r.append(right);box.append(r);return r};
-  const scope={kind:'owner'},ps=await push.status(scope);
+  const scope={kind:'owner'},ps=window.AndroidApp&&perms.ok?'app':await push.status(scope);
   const psub={unsupported:"This browser can't show notifications",install:'On iPhone and iPad, add this app to your Home Screen first, then turn this on from there',blocked:'Blocked in your browser settings. Allow notifications for this site to turn them on',on:'You hear about new requests, messages and shared contacts. Alerts never show names or message text',off:'Get a short alert about new requests and messages when the app is closed'}[ps];
-  row('Notifications',psub,['unsupported','install','blocked'].includes(ps)?null:switchEl(ps==='on',async v=>{
+  if(ps==='app')perms.settings(row);
+  else row('Notifications',psub,['unsupported','install','blocked'].includes(ps)?null:switchEl(ps==='on',async v=>{
     try{if(v){await push.enable(scope);toast('Notifications are on')}else await push.disable(scope);return true}
     catch(e){toast(e.message);return false}},'Notifications'));
   row('Privacy mode by default','Hide typing, read receipts and online status in new chats you open',switchEl(localStorage.getItem('privacy')==='1',v=>{localStorage.setItem('privacy',v?'1':'0');return true},'Privacy mode by default'));
@@ -267,7 +268,7 @@ async function boot(){
   $('switch').hidden=!pub.registration_open;
   try{me=(await api('/api/me')).username;$('shell').hidden=false;buildTabs();placeholder();
     $('threads').append(skel(3));loadHome();loadChats();poll();push.sync({kind:'owner'});
-    vaultui.boot().then(r=>{if(r&&r.restored){loadLinks();loadChatsSoon()}})}
+    perms.firstRun().then(()=>vaultui.boot()).then(r=>{if(r&&r.restored){loadLinks();loadChatsSoon()}})}
   catch(e){$('auth').hidden=false}
 }
 // After the first chat you accept, offer alerts once. The prompt only appears if they tap the button.

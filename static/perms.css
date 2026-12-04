@@ -1,0 +1,9 @@
+/* The Android permissions screen and the permission status in Settings. */
+.permscreen{position:fixed;inset:0;z-index:55;background:var(--bg);display:flex;flex-direction:column;gap:14px;padding:calc(28px + var(--safe-t,0px)) 20px calc(20px + var(--safe-b,0px));overflow:auto;animation:rise .3s var(--ease-out)}
+.permscreen p{margin:0;color:var(--mute);font-size:16px;line-height:1.5}
+.permscreen .group{margin-top:4px}
+.permscreen .btn.wide{margin-top:auto}
+.perm-state{margin-left:8px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--card2);color:var(--mute);vertical-align:middle}
+.perm-state.granted{background:#E6F6EC;color:#14693B}
+.perm-state.blocked{background:var(--warn-bg);color:var(--warn)}
+@media(prefers-reduced-motion:reduce){.permscreen{animation:none}}
