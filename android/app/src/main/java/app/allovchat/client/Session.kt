@@ -16,15 +16,23 @@ object Session {
         prefs(c).edit().putString("server", server).putString("token", token).putString("last", server).apply()
     }
 
-    fun notifyOn(c: Context): Boolean = prefs(c).getBoolean("notify", false)
+    /** "Stay connected": keep the background connection open. On unless the person turns it off. */
+    fun notifyOn(c: Context): Boolean = prefs(c).getBoolean("stay", true)
 
     fun setNotify(c: Context, on: Boolean) {
-        prefs(c).edit().putBoolean("notify", on).apply()
+        prefs(c).edit().putBoolean("stay", on).apply()
+    }
+
+    /** True once the notification prompt has been shown, which is how a refusal that Android won't ask about again is told apart from "not asked yet". */
+    fun askedNotifications(c: Context): Boolean = prefs(c).getBoolean("asked_notif", false)
+
+    fun setAskedNotifications(c: Context) {
+        prefs(c).edit().putBoolean("asked_notif", true).apply()
     }
 
     /** Signs out on this phone: forgets the token, drops queued messages and stops the background connection. */
     fun clear(c: Context) {
-        prefs(c).edit().remove("token").remove("server").putBoolean("notify", false).apply()
+        prefs(c).edit().remove("token").remove("server").remove("stay").apply()
         Outbox.clear(c)
         c.stopService(Intent(c, EventService::class.java))
     }

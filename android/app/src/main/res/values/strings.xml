@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">allovchat</string>
-    <string name="listening">Listening for new messages</string>
+    <string name="state_connected">Connected</string>
+    <string name="state_reconnecting">Reconnecting</string>
+    <string name="state_offline">Offline</string>
     <string name="channel_messages">Messages and requests</string>
-    <string name="channel_connection">Background connection</string>
+    <string name="channel_connection">Connection status</string>
 </resources>

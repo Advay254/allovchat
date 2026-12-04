@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The few lines to edit when the owner supplies real artwork. docs/branding.md explains each one. -->
+<resources>
+    <!-- Status bar icon: ic_stat_ghost or ic_stat_mask, or your own white silhouette vector. -->
+    <drawable name="ic_stat">@drawable/ic_stat_ghost</drawable>
+    <!-- Launcher icon background colour. The artwork itself is drawable/ic_launcher_foreground.xml. -->
+    <color name="ic_launcher_background">#2563FF</color>
+</resources>

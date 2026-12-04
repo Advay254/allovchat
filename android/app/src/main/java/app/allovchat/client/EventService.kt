@@ -11,8 +11,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.IBinder
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
@@ -39,6 +41,7 @@ class EventService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannels(this)
+        link = if (online()) Link.RECONNECTING else Link.OFFLINE
         startForeground(ONGOING_ID, ongoing())
         if (!Session.signedIn(this)) {
             stopSelf()
@@ -66,8 +69,13 @@ class EventService : Service() {
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                if (link == Link.OFFLINE) setLink(Link.RECONNECTING)
                 Outbox.schedule(applicationContext) // a connection is back: send anything written while offline
                 wake() // and reconnect now instead of waiting out the back-off
+            }
+
+            override fun onLost(network: Network) {
+                if (!online()) setLink(Link.OFFLINE)
             }
         }
         try { cm.registerDefaultNetworkCallback(cb); callback = cb } catch (e: Exception) {}
@@ -89,6 +97,7 @@ class EventService : Service() {
                 // no connection or the server is restarting: wait and try again
             }
             if (!running) return
+            setLink(if (online()) Link.RECONNECTING else Link.OFFLINE)
             synchronized(nap) { try { nap.wait(backoff) } catch (e: InterruptedException) { return } }
             backoff = minOf(backoff * 2, 60000L)
         }
@@ -105,6 +114,7 @@ class EventService : Service() {
             val code = c.responseCode
             if (code == 401) throw SignedOut()
             if (code != 200) throw IOException("status $code")
+            setLink(Link.CONNECTED)
             Outbox.schedule(applicationContext)
             BufferedReader(InputStreamReader(c.inputStream, Charsets.UTF_8)).use { r ->
                 while (running) {
@@ -146,27 +156,66 @@ class EventService : Service() {
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(tag.hashCode(), n)
     }
 
+    private fun setLink(next: Link) {
+        if (link == next) return
+        link = next
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(ONGOING_ID, ongoing())
+    }
+
+    private fun online(): Boolean {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** The always-on notification says one word, Connected, Reconnecting or Offline, and nothing else. Blue when connected, grey otherwise. */
     private fun ongoing(): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(this, CH_CONNECTION)
+        val now = link
+        return NotificationCompat.Builder(this, CH_STATUS)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(getString(R.string.listening))
+            .setContentTitle(getString(now.word))
+            .setColor(ContextCompat.getColor(this, if (now == Link.CONNECTED) R.color.brand else R.color.idle))
             .setContentIntent(open)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setLocalOnly(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
+    }
+
+    /** The three things the connection notification can say. */
+    enum class Link(@StringRes val word: Int) {
+        CONNECTED(R.string.state_connected),
+        RECONNECTING(R.string.state_reconnecting),
+        OFFLINE(R.string.state_offline)
     }
 
     companion object {
         const val CH_MESSAGES = "messages"
-        const val CH_CONNECTION = "connection"
+        const val CH_STATUS = "status"
+        private const val OLD_CH_CONNECTION = "connection" // replaced by CH_STATUS, whose settings can't be changed after a channel exists
         private const val ONGOING_ID = 1
+
+        /** What the connection is doing right now. The app can read this too. */
+        @Volatile var link: Link = Link.OFFLINE
 
         fun createChannels(c: Context) {
             val nm = c.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.deleteNotificationChannel(OLD_CH_CONNECTION)
             nm.createNotificationChannel(NotificationChannel(CH_MESSAGES, c.getString(R.string.channel_messages), NotificationManager.IMPORTANCE_HIGH))
-            nm.createNotificationChannel(NotificationChannel(CH_CONNECTION, c.getString(R.string.channel_connection), NotificationManager.IMPORTANCE_MIN))
+            // Quiet by design: no sound, no vibration, no badge on the launcher icon.
+            nm.createNotificationChannel(NotificationChannel(CH_STATUS, c.getString(R.string.channel_connection), NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+            })
         }
 
         fun start(c: Context) {

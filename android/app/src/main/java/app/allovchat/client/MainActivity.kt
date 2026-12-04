@@ -2,10 +2,8 @@ package app.allovchat.client
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -19,7 +17,8 @@ import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
+import androidx.core.app.NotificationManagerCompat
+import org.json.JSONObject
 import java.io.IOException
 
 /**
@@ -31,7 +30,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var router: AssetRouter
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startListening() else Session.setNotify(this, false)
+        if (granted && Session.notifyOn(this)) startListening()
+        permissionsChanged()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -102,7 +102,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AppState.foreground = true
         (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
-        if (Session.signedIn(this) && Session.notifyOn(this) && permissionOk()) startListening()
+        if (Session.signedIn(this) && Session.notifyOn(this)) startListening()
+        permissionsChanged() // the person may have just come back from the phone's settings
         Outbox.schedule(this)
     }
 
@@ -125,24 +126,35 @@ class MainActivity : ComponentActivity() {
         "<meta name=viewport content='width=device-width,initial-scale=1'><body style='font:16px sans-serif;padding:24px'><h2>Couldn't open the app</h2><p>The app's own interface failed to load, which should never need the internet.</p><p style='color:#666'>" +
             android.text.TextUtils.htmlEncode(detail) + "</p>"
 
-    private fun permissionOk() =
-        Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    /** True when alerts can be shown: the permission on Android 13 and later, and the phone's own notification switch on every version. */
+    private fun permissionOk() = NotificationManagerCompat.from(this).areNotificationsEnabled()
 
     private fun startListening() {
         try { EventService.start(this) } catch (e: Exception) {}
-        // Phones stop background connections to save battery. Ask once, in plain words, for an exception.
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val seen = getSharedPreferences("hints", MODE_PRIVATE)
-        if (!pm.isIgnoringBatteryOptimizations(packageName) && !seen.getBoolean("battery", false)) {
-            seen.edit().putBoolean("battery", true).apply()
-            AlertDialog.Builder(this)
-                .setTitle("Keep alerts reliable")
-                .setMessage("To hear about messages while your phone sleeps, allow allovchat to run in the background. You can change this later in the phone's settings.")
-                .setPositiveButton("Open settings") { _, _ -> try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e: Exception) {} }
-                .setNegativeButton("Not now", null)
-                .show()
-        }
     }
+
+    /** granted, denied (the prompt can still be shown) or blocked (only the phone's settings can change it). */
+    private fun notificationState(): String {
+        if (permissionOk()) return "granted"
+        if (Build.VERSION.SDK_INT >= 33 && !(Session.askedNotifications(this) && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) return "denied"
+        return "blocked"
+    }
+
+    private fun batteryState(): String {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        return if (pm.isIgnoringBatteryOptimizations(packageName)) "granted" else "denied"
+    }
+
+    /** Tells the interface that a permission may have changed, so its Settings screen can refresh. */
+    private fun permissionsChanged() {
+        if (::web.isInitialized) web.evaluateJavascript("window.dispatchEvent(new Event('allov:perms'))", null)
+    }
+
+    private fun openSystemSettings(vararg intents: Intent) {
+        for (i in intents) { try { startActivity(i); return } catch (e: Exception) {} }
+    }
+
+    private fun appSettings() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))
 
     /** What the interface can ask the app to do. These run on a background thread, so each one hands UI work to the main thread. */
     inner class Bridge {
@@ -167,12 +179,41 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun pendingFor(path: String): String = Outbox.pending(this@MainActivity, path)
         @JavascriptInterface fun flush() { Thread { Outbox.flushNow(applicationContext) }.start() }
 
-        @JavascriptInterface fun notificationsOn(): Boolean = Session.notifyOn(this@MainActivity) && permissionOk()
+        // "Stay connected" and alerts share one switch in the interface: the connection is kept, and alerts show when allowed.
+        @JavascriptInterface fun notificationsOn(): Boolean = Session.notifyOn(this@MainActivity)
 
         @JavascriptInterface fun enableNotifications() {
             runOnUiThread {
                 Session.setNotify(this@MainActivity, true)
-                if (permissionOk()) startListening() else askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                startListening()
+                if (!permissionOk()) grant("notifications")
+            }
+        }
+
+        /** What the phone currently allows, as JSON: {"notifications": "granted|denied|blocked", "battery": "granted|denied"}. */
+        @JavascriptInterface fun permissions(): String = JSONObject().put("notifications", notificationState()).put("battery", batteryState()).toString()
+
+        /** The connection's state right now: connected, reconnecting or offline. */
+        @JavascriptInterface fun connection(): String = EventService.link.name.lowercase()
+
+        /** Asks for one permission. If Android won't show a prompt any more, this opens the phone's settings for allovchat instead. */
+        @JavascriptInterface fun grantPermission(which: String) { runOnUiThread { grant(which) } }
+
+        private fun grant(which: String) {
+            when (which) {
+                "notifications" -> when (notificationState()) {
+                    "granted" -> {}
+                    "denied" -> { Session.setAskedNotifications(this@MainActivity); askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    else -> openSystemSettings(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
+                        appSettings()
+                    )
+                }
+                "battery" -> if (batteryState() != "granted") openSystemSettings(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName")),
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                    appSettings()
+                )
             }
         }
 

@@ -2,4 +2,6 @@
 <resources>
     <color name="surface">#F5F8FD</color>
     <color name="brand">#2563FF</color>
+    <!-- Notification tile colour when the connection is not up. -->
+    <color name="idle">#8A94A6</color>
 </resources>
