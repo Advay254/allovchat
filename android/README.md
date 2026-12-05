@@ -24,7 +24,7 @@ address of yours the first time, then a username and password. After that it wor
    **Grant** button. If Android has stopped asking, the button opens the phone's settings for allovchat. **Stay connected**
    is on by default. The always-on notification says one word: Connected, Reconnecting or Offline.
 
-Sign-ups happen on your server's website. The app signs in only.
+You can also create an account from the app's sign-in screen if the server allows new sign-ups.
 
 ## Updates and signing
 
@@ -47,8 +47,13 @@ default, `https://appassets.androidplatform.net`, is the app's own and needs no 
 
 ## How it is built
 
-`../static/` (the same interface the website uses) is copied into `app/src/main/assets/static/` when the app is built,
-and `native.js` adapts it to run inside the app. `setup.html` is the sign-in screen. Kotlin code is in
+`../static/` (the files the website uses) is copied into `app/src/main/assets/static/` when the app is built, and `native.js`
+adapts the shared scripts to run inside the app. The app has its own look: `app-ui/app.html` replaces the website's `app.html`
+inside the APK (the website is not affected), and `static/app-ui.css` and `static/app-ui.js` hold its design system and screens.
+The conversation, keys and recovery code reuse the website's scripts (`chat.js`, `vault.js`, `vaultui.js`). `setup.html` is the
+permissions and sign-in screen. The fonts (Anton and Inter, both under the SIL Open Font License) are downloaded from npm during
+the build, so they are not stored in the repository. To build on your own machine, see the "Bundle" step in
+`.github/workflows/android.yml` and repeat it. Kotlin code is in
 `app/src/main/java/app/allovchat/client/`:
 
 | File | Job |
@@ -79,8 +84,7 @@ to the network, because that name doesn't exist on the internet. Only the user's
 - Notifications are announcements only. Opening the app shows the content.
 - The **Share card** download from a link's menu doesn't work inside the app yet. Copying the link and the QR code do.
 - The website's About, Privacy, Terms and Blog pages open on your server in the browser. They aren't part of the app.
-- It can't create accounts, and it doesn't show the human check some servers ask for after many failed sign-ins. Sign in
-  once on the website, then try again.
+- It doesn't show the human check some servers ask for after many failed sign-ins. Sign in once on the website, then try again.
 - The sign-in token lasts 180 days. After that, or if you sign out on the server, the app asks you to sign in again.
 - Built and tested here with a browser harness and a type check against the Android API, but not run on a phone. The
   first CI build may need small fixes from its log.

@@ -12,6 +12,8 @@ Nothing in the app depends on a particular logo. When the real artwork is ready,
 | Status bar and notification icon | `android/app/src/main/res/values/branding.xml`, the line `ic_stat` | Point it at `ic_stat_ghost` (the default), `ic_stat_mask`, or your own file. |
 | The icon itself, if you make your own | a new file in `android/app/src/main/res/drawable/` | A vector drawable, 24 by 24 dp, one white shape on a transparent background. Android draws status bar icons as a plain silhouette and ignores any colour, so a detailed or coloured icon turns into a white blob. |
 | Splash screen | nothing to replace | It shows a plain background and no logo, by design. |
+| Wordmark on the sign-in screen | `android/app/src/main/assets/setup.html`, the `wm` element | It is text set in the Anton font. Replace it with your own markup or an image. |
+| App colours and fonts | `static/app-ui.css`, the `:root` block at the top | Change the colour codes and font names there. Anton and Inter are downloaded when the app is built. |
 
 To switch the notification icon from the ghost to the mask, open `android/app/src/main/res/values/branding.xml` and change `@drawable/ic_stat_ghost` to `@drawable/ic_stat_mask`. Then start a new Android build.
 
