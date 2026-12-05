@@ -4,25 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Connect to your server</title>
-<link rel="stylesheet" href="/static/style.css">
-<link rel="stylesheet" href="/static/ui.css">
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/app-ui.css">
 <link rel="stylesheet" href="/static/vault.css">
 </head>
 <body>
-<div class="auth">
-<form id="f" class="auth-card stag">
-<div class="logo"><img src="/static/logo-mark.svg" width="54" height="32" alt=""><span class="wm">allov<b>chat</b></span></div>
-<h1 class="ui-h">Connect to your server</h1>
-<p class="fine" style="margin:0">allovchat is open source, so every server is run by someone. Enter the address of yours, then sign in.</p>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></symbol>
+<symbol id="i-bat" viewBox="0 0 24 24"><rect x="3" y="8" width="16" height="9" rx="2"/><path d="M21 11v3M7 12.5h5"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+</svg>
+<div class="start">
+<section id="s-perm" class="scr" hidden>
+<div class="wm" style="margin-bottom:20px">allov<b>chat</b></div>
+<h1 id="perm-h">Two things before you start</h1>
+<p class="mut" style="margin-top:8px">allovchat works without these, but alerts are far less reliable. You can change both later in Settings.</p>
+<div id="perm-list" style="margin-top:12px"></div>
+<div style="margin-top:auto;padding-top:20px;display:flex;flex-direction:column;gap:8px">
+<button id="perm-go" type="button" class="btn wide">Continue</button>
+</div>
+</section>
+<section id="s-sign" class="scr on">
+<div class="wm" style="margin-bottom:20px">allov<b>chat</b></div>
+<form id="f" style="display:flex;flex-direction:column">
+<h1 id="ttl" class="ui-h">Connect to your server</h1>
+<p id="sub" class="mut" style="margin-top:8px">allovchat is open source, so every server is run by someone. Enter the address of yours, then sign in.</p>
 <label class="field">Server address<input id="srv" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://chat.example.com" required></label>
 <label class="field">Username<input id="u" autocomplete="username" autocapitalize="none" required></label>
 <label class="field">Password<input id="p" type="password" autocomplete="current-password" required></label>
-<p id="err" class="err" role="alert" hidden></p>
-<button class="btn wide" id="go">Sign in</button>
-<p class="fine center" style="margin:0"><button type="button" id="forgot" class="linkbtn">Forgot your password? Use your recovery code</button></p>
-<p class="fine center" style="margin:0">No account yet? Create one on your server's website, then sign in here.</p>
+<p id="err" class="err" role="alert" hidden style="margin-top:12px"></p>
+<button class="btn wide" id="go" style="margin-top:20px">Sign in</button>
+<button type="button" id="switch" class="linkbtn">New here? Create an account</button>
+<button type="button" id="forgot" class="linkbtn">Forgot your password? Use your recovery code</button>
 </form>
+<div class="enc" style="margin-top:auto"><svg class="i s" aria-hidden="true"><use href="#i-lock"/></svg>Messages are end-to-end encrypted on this phone.</div>
+</section>
 </div>
 <script src="/static/ui.js"></script>
 <script src="/static/brand.js"></script>
@@ -33,7 +48,45 @@ const $ = (id) => document.getElementById(id);
 const A = window.AndroidApp;
 $('srv').value = (A && A.lastServer()) || '';
 const show = (m) => { $('err').textContent = m; $('err').hidden = false; };
-let busy = false;
+let busy = false, mode = 'login';
+
+// ---- permissions, once, before sign-in ----
+const WHAT = [
+  ['notifications', 'bell', 'Notifications', 'Tells you about new requests and messages. Alerts never show names or message text.'],
+  ['battery', 'bat', 'Run in the background', 'Phones stop apps to save battery. Allowing this keeps the connection alive while your phone sleeps.']
+];
+const readPerms = () => { try { return JSON.parse(A.permissions()); } catch (e) { return null; } };
+function paintPerms() {
+  const p = readPerms() || {}, box = $('perm-list'); box.textContent = '';
+  WHAT.forEach(([k, ic, name, why]) => {
+    const r = document.createElement('div'); r.className = 'perm';
+    r.innerHTML = '<span class="ic"><svg class="i" aria-hidden="true"><use href="#i-' + ic + '"/></svg></span>';
+    const t = document.createElement('div'); t.className = 't';
+    const h = document.createElement('b'); h.textContent = name; const d = document.createElement('p'); d.className = 'mut'; d.textContent = why; t.append(h, d);
+    if (p[k] === 'granted') { const c = document.createElement('span'); c.className = 'chip ok'; c.textContent = 'On'; t.append(c); }
+    else { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm'; b.textContent = 'Allow'; b.setAttribute('aria-label', 'Allow ' + name); b.onclick = () => A.grantPermission(k); t.append(b); }
+    r.append(t); box.append(r);
+  });
+  $('perm-go').textContent = WHAT.every(([k]) => p[k] === 'granted') ? 'Continue' : 'Skip for now';
+}
+function startScreen() {
+  const canAsk = A && typeof A.permissions === 'function' && !localStorage.getItem('perms_seen') && (() => { const p = readPerms(); return !!p && WHAT.some(([k]) => p[k] !== 'granted'); })();
+  $('s-perm').hidden = !canAsk; $('s-perm').classList.toggle('on', !!canAsk); $('s-sign').classList.toggle('on', !canAsk);
+  if (canAsk) paintPerms();
+}
+$('perm-go').onclick = () => { localStorage.setItem('perms_seen', '1'); startScreen(); };
+window.addEventListener('allov:perms', () => { if (!$('s-perm').hidden) paintPerms(); });
+startScreen();
+
+// ---- sign in, or make an account ----
+function setMode(m) {
+  mode = m; const reg = m === 'register';
+  $('ttl').textContent = reg ? 'Create your account' : 'Connect to your server';
+  $('go').textContent = reg ? 'Create account' : 'Sign in';
+  $('switch').textContent = reg ? 'I already have an account' : 'New here? Create an account';
+  $('p').autocomplete = reg ? 'new-password' : 'current-password'; $('err').hidden = true;
+}
+$('switch').onclick = () => setMode(mode === 'login' ? 'register' : 'login');
 // The address as typed, made into an origin, or null with a message shown.
 function serverOrigin() {
   let url = $('srv').value.trim();
@@ -49,29 +102,33 @@ $('forgot').onclick = () => {
   vaultui.recoverSheet({ username: $('u').value });
 };
 function lockout(sec) {
-  const b = $('go'); b.disabled = true; let s = sec;
-  const tick = () => { if (s <= 0) { b.disabled = false; b.textContent = 'Sign in'; $('err').hidden = true; return; } b.textContent = 'Try again in ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); s--; setTimeout(tick, 1000); };
+  const b = $('go'); b.disabled = true; let s = sec; const label = mode === 'register' ? 'Create account' : 'Sign in';
+  const tick = () => { if (s <= 0) { b.disabled = false; b.textContent = label; $('err').hidden = true; return; } b.textContent = 'Try again in ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); s--; setTimeout(tick, 1000); };
   show('Too many attempts. Please wait.'); tick();
 }
 $('f').onsubmit = async (e) => {
   e.preventDefault(); if (busy) return; busy = true; $('err').hidden = true;
   const b = $('go'); b.setAttribute('aria-busy', 'true');
   try {
-    let url = $('srv').value.trim();
-    if (!/^[a-z]+:\/\//i.test(url)) url = 'https://' + url;
-    let u; try { u = new URL(url); } catch (x) { show('That does not look like a web address.'); return; }
-    if (u.protocol !== 'https:') { show('Use an address that starts with https://. The app only connects over a secure connection.'); return; }
-    url = u.origin;
+    const url = serverOrigin(); if (!url) return;
     let info; try { info = await (await fetch(url + '/api/public')).json(); } catch (x) { info = null; }
     if (!info || !('registration_open' in info)) { show("Couldn't find an allovchat server at that address. Check it, and that this server is up to date."); return; }
+    const creds = JSON.stringify({ username: $('u').value, password: $('p').value });
+    if (mode === 'register') {
+      if (!info.registration_open) { show("This server isn't accepting new accounts right now."); return; }
+      let rr, rj = {};
+      try { rr = await fetch(url + '/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: creds }); rj = await rr.json().catch(() => ({})); }
+      catch (x) { show("Couldn't reach the server. Check your connection."); return; }
+      if (!rr.ok) { if (rr.status === 429 && rj.retry_after) lockout(rj.retry_after); else show(rj.error || 'Something went wrong. Please try again.'); return; }
+    }
     let r, j = {};
     try {
-      r = await fetch(url + '/api/app/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('u').value, password: $('p').value }) });
+      r = await fetch(url + '/api/app/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: creds });
       j = await r.json().catch(() => ({}));
     } catch (x) { show("Couldn't reach the server. Check your connection."); return; }
     if (r.ok && j.token) {
       A.saveSession(url, j.token);
-      // Unlock the key vault with the password just typed (or make one and show the recovery code). Never blocks signing in.
+      // Unlock the key vault with the password just typed (or make one; the app then shows the recovery code). Never blocks signing in.
       vaultui.useServer(url, j.token);
       await vaultui.afterAuth($('p').value, { defer: true });
       location.replace('/app'); return;

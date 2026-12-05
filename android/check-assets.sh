@@ -13,17 +13,22 @@ esac
 fail=0
 need() { if ! grep -qxF "$prefix$1" <<<"$list"; then echo "MISSING from the app: $prefix$1"; fail=1; fi; }
 
-for f in app.html app.js chat.js ui.js brand.js vault.js vaultui.js push.js native.js perms.js ux.js style.css ui.css app.css vault.css perms.css logo-mark.svg; do need "static/$f"; done
+for f in app.html app.js chat.js ui.js brand.js vault.js vaultui.js push.js native.js perms.js ux.js app-ui.js style.css ui.css app.css vault.css perms.css app-ui.css logo-mark.svg fonts/anton-latin-400-normal.woff2 fonts/inter-latin-400-normal.woff2 fonts/inter-latin-500-normal.woff2 fonts/inter-latin-600-normal.woff2 fonts/inter-latin-700-normal.woff2; do need "static/$f"; done
 need "setup.html"
 if [ "$mode" = apk ]; then
   for f in classes.dex AndroidManifest.xml; do grep -qxF "$f" <<<"$list" || { echo "MISSING from the APK: $f"; fail=1; }; done
 fi
 # Every file the two pages load must be there too.
-refs="$(grep -ohE '(src|href)="/static/[^"?#]+' "$here/../static/app.html" "$here/app/src/main/assets/setup.html" | sed -E 's#^(src|href)="/static/##' | sort -u)"
+# The page the app opens is the one inside the bundle (the app's own app.html replaces the website's). Read that copy.
+appfile="$(mktemp)"
+if [ "$mode" = apk ]; then unzip -p "$2" assets/static/app.html > "$appfile" 2>/dev/null || true
+elif [ -f "$here/app/src/main/assets/static/app.html" ]; then cp "$here/app/src/main/assets/static/app.html" "$appfile"
+else cp "$here/../static/app.html" "$appfile"; fi
+refs="$(grep -ohE '(src|href)="/static/[^"?#]+' "$appfile" "$here/app/src/main/assets/setup.html" | sed -E 's#^(src|href)="/static/##' | sort -u)"
 for r in $refs; do need "static/$r"; done
 # The browser asks for the page icon on its own. If app.html points it at a server route
 # (for example /favicon.svg) instead of a bundled /static/ file, the app tries the network.
-icons="$(grep -oE '<link[^>]*rel="(shortcut )?icon"[^>]*' "$here/../static/app.html" | grep -oE 'href="[^"]+' | sed 's#^href="##' || true)"
+icons="$(grep -oE '<link[^>]*rel="(shortcut )?icon"[^>]*' "$appfile" | grep -oE 'href="[^"]+' | sed 's#^href="##' || true)"
 for i in $icons; do
   case "$i" in
     /static/*) ;;

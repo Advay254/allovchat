@@ -34,6 +34,13 @@ jobs:
           node-version: '20'
       - run: go build -o allovchat .
       - run: npm install --prefix android/test --no-save puppeteer@23
+      - name: Fetch the app's fonts (its sign-in screen uses them)
+        run: |
+          mkdir -p static/fonts
+          npm install --prefix "$RUNNER_TEMP/fonts" @fontsource/anton @fontsource/inter
+          f="$RUNNER_TEMP/fonts/node_modules/@fontsource"
+          cp "$f/anton/files/anton-latin-400-normal.woff2" static/fonts/
+          for w in 400 500 600 700; do cp "$f/inter/files/inter-latin-$w-normal.woff2" static/fonts/; done
       - name: Sign in, open a chat, go offline, come back
         env:
           ALLOV_BIN: ./allovchat
@@ -54,8 +61,14 @@ jobs:
           gradle-version: '8.9'
       - name: Bundle the web interface into the app
         run: |
-          mkdir -p android/app/src/main/assets/static
+          mkdir -p android/app/src/main/assets/static/fonts
           cp -r static/. android/app/src/main/assets/static/
+          # The app has its own home page and its own fonts. The page replaces the website's app.html inside the APK only.
+          cp android/app-ui/app.html android/app/src/main/assets/static/app.html
+          npm install --prefix "$RUNNER_TEMP/fonts" @fontsource/anton @fontsource/inter
+          f="$RUNNER_TEMP/fonts/node_modules/@fontsource"
+          cp "$f/anton/files/anton-latin-400-normal.woff2" android/app/src/main/assets/static/fonts/
+          for w in 400 500 600 700; do cp "$f/inter/files/inter-latin-$w-normal.woff2" android/app/src/main/assets/static/fonts/; done
       - name: Check the interface is bundled
         run: bash android/check-assets.sh source
       - name: Test the app's address mapping against the real files
