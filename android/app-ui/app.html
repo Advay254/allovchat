@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>allovchat</title>
+<meta name="theme-color" content="#F5F8FD">
+<link rel="icon" href="/static/logo-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app-ui.css">
+<link rel="stylesheet" href="/static/vault.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></symbol>
+<symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></symbol>
+<symbol id="i-set" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></symbol>
+<symbol id="i-bat" viewBox="0 0 24 24"><rect x="3" y="8" width="16" height="9" rx="2"/><path d="M21 11v3M7 12.5h5"/></symbol>
+<symbol id="i-srch" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-cp" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+<symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M15 8l2.5 2.5"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+<symbol id="i-qr" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h3v3h-3zM20 14v3M17 20h3"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></symbol>
+</svg>
+<div id="shell" class="shell" hidden>
+<div class="screens">
+<section id="tab-home" class="scr" role="tabpanel" aria-labelledby="t-home"><div id="home"></div></section>
+<section id="tab-chats" class="scr" role="tabpanel" aria-labelledby="t-chats" hidden>
+<div class="head"><h1>Chats</h1><button id="srchbtn" class="icon-btn" style="background:var(--tint);color:var(--bl)" aria-label="Search chats" aria-expanded="false"><svg class="i" aria-hidden="true"><use href="#i-srch"/></svg></button></div>
+<div id="srchbox" class="search" hidden><label class="sr" for="srchin">Search chats</label><input id="srchin" type="search" placeholder="Search chats" autocomplete="off"></div>
+<div id="chips" class="chips" role="group" aria-label="Filter"></div>
+<div id="threads" class="list"></div>
+</section>
+<section id="tab-links" class="scr" role="tabpanel" aria-labelledby="t-links" hidden>
+<div class="head"><h1>Links</h1></div>
+<form id="lf" class="pn" style="padding:14px"><label class="field" style="margin:0">New link name<input id="ll" placeholder="e.g. Used bike post" maxlength="60" required></label><button class="btn wide" style="margin-top:12px">Create link</button><p id="lerr" class="err" role="alert" hidden style="margin-top:8px"></p></form>
+<div id="links" class="list" style="gap:12px;margin-top:16px"></div>
+</section>
+<section id="tab-settings" class="scr" role="tabpanel" aria-labelledby="t-settings" hidden><div class="head"><h1>Settings</h1></div><div id="settings"></div></section>
+</div>
+<div id="banner" class="banner" role="status" hidden style="margin:0 18px 8px"></div>
+<nav id="tabbar" class="tabbar" role="tablist" aria-label="Main"></nav>
+<main id="chatview" class="chatview" aria-label="Conversation"></main>
+</div>
+<script src="/static/ui.js"></script>
+<script src="/static/brand.js"></script>
+<script src="/static/push.js"></script>
+<script src="/static/native.js"></script>
+<script src="/static/chat.js"></script>
+<script src="/static/vault.js"></script>
+<script src="/static/vaultui.js"></script>
+<script src="/static/app-ui.js"></script>
+<script src="/static/ux.js"></script>
+</body>
+</html>
