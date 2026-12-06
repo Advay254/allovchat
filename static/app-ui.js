@@ -3,6 +3,20 @@
 // and keys, recovery and permissions use the same scripts as the website (vault.js, vaultui.js). Only the look is the app's own.
 (function () {
   const A = window.AndroidApp;
+  // The conversation code (chat.js) is loaded the first time a chat opens, so it isn't parsed while the app starts. It brings its own
+  // api(), which is the same as this one, so the screens work before it arrives.
+  if (!window.api) window.api = async (path, body) => {
+    const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) { const er = new Error(j.error || 'Something went wrong'); er.status = r.status; throw er; }
+    return j;
+  };
+  let chatCode = null;
+  const needChat = () => chatCode || (chatCode = new Promise((res, rej) => {
+    if (window.mountChat) return res();
+    const s = document.createElement('script'); s.src = '/static/chat.js'; s.onload = () => res(); s.onerror = () => { chatCode = null; rej(new Error('The chat screen could not be loaded')); }; document.head.append(s);
+  }));
+  const peek = (u) => (window.AllovCache ? window.AllovCache.peek(u) : Promise.resolve(null));
   const $ = (id) => document.getElementById(id);
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
   const I = (n, c) => '<svg class="i' + (c ? ' ' + c : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
@@ -106,23 +120,35 @@
     if (!shown.length) box.append(chats.length ? emptyList(q ? 'No chats match that.' : filter === 'pinned' ? 'Nothing pinned yet.' : 'Nothing here.', filter === 'pinned' ? 'Press and hold a chat to pin it.' : '') : emptyList('No chats yet. Make a link and share it to get started.'));
     shown.forEach((t) => box.append(rowEl(t)));
   }
+  const decorate = (ts) => Promise.all(ts.map(async (t) => { t.text = t.preview ? await previewOf(t) : ''; t.queued = await queuedOf(t) || false; }));
+  const unreadBadge = (ts) => ts.reduce((n, t) => n + Number(t.unread), 0) + ts.filter((t) => t.role === 'owner' && t.status === 'pending').length;
   let inflight = false;
   async function loadChats() {
     if (inflight) return; inflight = true;
     try {
       let ts; try { ts = await api('/api/chats'); } catch (e) { if (e.status === 401) location.replace('/app'); return; }
-      await Promise.all(ts.map(async (t) => { t.text = t.preview ? await previewOf(t) : ''; t.queued = await queuedOf(t) || false; }));
-      chats = ts; chatsLoaded = true;
-      setBadge(ts.reduce((n, t) => n + Number(t.unread), 0) + ts.filter((t) => t.role === 'owner' && t.status === 'pending').length);
+      await decorate(ts);
+      chats = ts; chatsLoaded = true; setBadge(unreadBadge(ts));
       paintChats(); paintHome();
     } finally { inflight = false; }
   }
   const loadChatsSoon = debounce(loadChats, 400);
   window.addEventListener('allov:flushed', loadChatsSoon);
-  const poll = () => setTimeout(async () => { await loadChats(); poll(); }, document.hidden ? 30000 : 8000);
+  // Every few seconds the sync feed says whether anything changed. The chat list is only fetched again when it did,
+  // and the same call saves the new messages on the phone so those chats can be read offline.
+  const poll = () => setTimeout(async () => {
+    try {
+      let changed = true;
+      if (window.AllovOffline) { try { changed = await window.AllovOffline.sync(); } catch (e) {} }
+      if (changed) await loadChats();
+    } catch (e) { /* try again next time */ }
+    poll();
+  }, document.hidden ? 30000 : 8000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadChatsSoon(); paintConn(); } });
-  function openChat(t) {
+  async function openChat(t) {
     cur = t.id; haptic('select'); document.body.classList.add('chat-open');
+    try { await needChat(); } catch (e) { toast(e.message); closeChat(); return; }
+    if (cur !== t.id) return; // closed again while the code was loading
     mountChat($('chatview'), (t.role === 'owner' ? '/api/t/' : '/api/m/') + t.id, t.role === 'owner' ? 'o' : 'v', closeChat, closeChat);
     loadChatsSoon();
   }
@@ -356,12 +382,29 @@
   $('srchin').oninput = (e) => { query = e.target.value; paintChats(); };
 
   // ---------- start ----------
+  // Opens from what the phone saved last time, so the screen is there at once, then brings it up to date from the server.
+  // Only the very first start, with nothing saved yet, waits for the network and shows placeholders.
+  let entered = false;
+  function enter() {
+    if (entered) return; entered = true;
+    $('shell').hidden = false; document.body.dataset.tab = tab; buildTabs(); paintHome(); paintChats();
+    performance.mark('allov:shell');
+    window.dispatchEvent(new Event('allov:shell'));
+  }
   async function boot() {
+    performance.mark('allov:boot');
+    const [cp, cm, cc, cl] = await Promise.all([peek('/api/public'), peek('/api/me'), peek('/api/chats'), peek('/api/links')]);
+    if (cm && cm.username) {
+      pub = cp || {}; me = cm.username;
+      if (cl) { links = cl; linksLoaded = true; }
+      if (cc) { try { await decorate(cc); chats = cc; chatsLoaded = true; setBadge(unreadBadge(cc)); } catch (e) {} }
+      enter();
+    }
     try { pub = await api('/api/public'); } catch (e) {}
     if (pub.announcement) { $('banner').textContent = pub.announcement; $('banner').hidden = false; }
     try { me = (await api('/api/me')).username; }
-    catch (e) { if (e.status === 401) return; me = ''; $('banner').textContent = 'You\u2019re offline and nothing is saved on this phone yet.'; $('banner').hidden = false; }
-    $('shell').hidden = false; document.body.dataset.tab = tab; buildTabs(); paintHome(); paintChats();
+    catch (e) { if (e.status === 401) return; if (!entered) { me = ''; $('banner').textContent = 'You\u2019re offline and nothing is saved on this phone yet.'; $('banner').hidden = false; } }
+    enter();
     loadChats(); loadLinks(); poll();
     vaultui.boot().then((r) => { if (r && r.restored) { loadLinks(); loadChatsSoon(); } });
   }
