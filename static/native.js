@@ -29,7 +29,7 @@
 
   const json = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
   const offlineErr = () => json({ error: "You're offline. Try again when you're connected." }, 503);
-  const signedOut = async () => { await wipe(); try { if (window.vault) await vault.wipeLocal(); } catch (e) {} A.signedOut(); };
+  const signedOut = async () => { await wipe(); try { if (window.AllovOffline) await window.AllovOffline.clear(); } catch (e) {} try { if (window.vault) await vault.wipeLocal(); } catch (e) {} A.signedOut(); };
   const timed = (url, init, ms) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); return realFetch(url, { ...init, signal: c.signal }).finally(() => clearTimeout(t)); };
   const withAuth = (init) => { const h = new Headers((init && init.headers) || {}); h.set('Authorization', 'Bearer ' + TOKEN); return { ...init, headers: h }; };
 
@@ -58,16 +58,20 @@
       return new Response(withQueued(url, text), { status: 200, headers: { 'Content-Type': 'application/json' } });
     } catch (e) {
       const hit = await cget(url);
-      if (hit && Date.now() - hit.t < MAX_AGE) {
-        try { const st = JSON.parse(hit.body); if (st && st.expires_at && new Date(st.expires_at) < new Date()) return offlineErr(); } catch (x) {}
-        return new Response(withQueued(url, hit.body), { status: 200, headers: { 'Content-Type': 'application/json', 'X-Offline': '1' } });
+      let body = hit && Date.now() - hit.t < MAX_AGE ? hit.body : null;
+      // A chat that was never opened here can still be read: offline.js rebuilds it from the messages the sync feed brought in.
+      if (window.AllovOffline) { try { const syn = await window.AllovOffline.synth(url, body ? JSON.parse(body) : null); if (syn) body = JSON.stringify(syn); } catch (x) {} }
+      if (body) {
+        try { const st = JSON.parse(body); if (st && st.expires_at && new Date(st.expires_at) < new Date()) return offlineErr(); } catch (x) {}
+        return new Response(withQueued(url, body), { status: 200, headers: { 'Content-Type': 'application/json', 'X-Offline': '1' } });
       }
       return offlineErr();
     }
   };
 
   // The key vault is never kept in the local copy: it must be current, and it is only useful online.
-  const VAULT = /^\/api\/vault(?:[\/?]|$)/;
+  // The sync feed is read live too: every page has its own cursor in the URL, and static/offline.js keeps what it needs.
+  const VAULT = /^\/api\/(?:vault|sync)(?:[\/?]|$)/;
   const live = async (url, init) => {
     try { const r = await timed(BASE + url, withAuth(init), 9000); if (r.status === 401) await signedOut(); return r; }
     catch (e) { return offlineErr(); }
@@ -94,6 +98,9 @@
       return offlineErr();
     }
   };
+
+  // Lets the app's own screens paint from the last saved answer straight away, then update from the server.
+  window.AllovCache = { peek: async (u) => { const h = await cget(u); if (!h || Date.now() - h.t > MAX_AGE) return null; try { return JSON.parse(h.body); } catch (e) { return null; } } };
 
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : input && input.url;
