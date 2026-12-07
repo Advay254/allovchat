@@ -13,7 +13,7 @@ esac
 fail=0
 need() { if ! grep -qxF "$prefix$1" <<<"$list"; then echo "MISSING from the app: $prefix$1"; fail=1; fi; }
 
-for f in app.html app.js chat.js ui.js brand.js vault.js vaultui.js push.js native.js perms.js ux.js app-ui.js style.css ui.css app.css vault.css perms.css app-ui.css logo-mark.svg fonts/anton-latin-400-normal.woff2 fonts/inter-latin-400-normal.woff2 fonts/inter-latin-500-normal.woff2 fonts/inter-latin-600-normal.woff2 fonts/inter-latin-700-normal.woff2; do need "static/$f"; done
+for f in app.html app.js chat.js ui.js brand.js vault.js vaultui.js push.js native.js perms.js ux.js app-ui.js splash.js offline.js style.css ui.css app.css vault.css perms.css app-ui.css logo-mark.svg fonts/anton-latin-400-normal.woff2 fonts/inter-latin-400-normal.woff2 fonts/inter-latin-500-normal.woff2 fonts/inter-latin-600-normal.woff2 fonts/inter-latin-700-normal.woff2; do need "static/$f"; done
 need "setup.html"
 if [ "$mode" = apk ]; then
   for f in classes.dex AndroidManifest.xml; do grep -qxF "$f" <<<"$list" || { echo "MISSING from the APK: $f"; fail=1; }; done

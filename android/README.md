@@ -26,6 +26,17 @@ address of yours the first time, then a username and password. After that it wor
 
 You can also create an account from the app's sign-in screen if the server allows new sign-ups.
 
+## Opening, speed and offline
+
+- **Opening animation.** About six seconds, once each time the app starts. The app keeps loading underneath, and a tap skips it. With
+  "reduce motion" turned on in the phone it shows only the wordmark and tagline for about a second. The code is `static/splash.js`.
+- **Opens from what the phone saved.** The home screen is drawn straight away from the last answers the server gave (chat list, links,
+  account), then brought up to date. Only the very first start, with nothing saved, shows placeholders while it waits.
+- **Reading offline.** The server's sync feed (`docs/sync.md`) is checked every few seconds. Anything new is kept on the phone, so a chat
+  that arrived while the app was open can be read offline even if it was never opened. The chat list is only fetched again when the feed
+  reports a change. Signing out removes all of it. The code is `static/offline.js`.
+- **Lazy loading.** The conversation code (`chat.js`) is only loaded the first time a chat is opened.
+
 ## Updates and signing
 
 Without a signing key the APK is signed with a temporary debug key, which installs but can't be updated by a later build
