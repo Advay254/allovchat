@@ -1,0 +1,22 @@
+/* Styles for the Android app's richer conversation (static/chat-rich.js) and its extra screens. Loaded by android/app-ui/app.html only. */
+.m.gone{background:none;border:1px dashed var(--ln);color:var(--mut);font-style:italic}
+.quote{display:flex;flex-direction:column;gap:2px;padding:6px 10px;margin-bottom:6px;border-left:3px solid var(--ye);border-radius:6px;background:rgba(20,21,29,.06);font-size:13px}
+.m.me .quote{background:rgba(255,255,255,.16);border-left-color:#fff}
+.quote b{font-size:12px}.quote span{opacity:.85;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.reacts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.react{min-height:28px;padding:0 8px;border-radius:14px;background:var(--sf2);color:var(--ink);font-size:13px;box-shadow:inset 0 0 0 1px var(--ln)}
+.react.mine{box-shadow:inset 0 0 0 1.5px var(--bl);background:var(--tint)}
+.att{margin-bottom:4px}
+.att-img{display:block;min-width:140px;min-height:90px;border-radius:12px;overflow:hidden;background:var(--sf2);color:var(--mut);font-size:13px;padding:0}
+.att-img img{display:block;max-width:100%;max-height:260px;border-radius:12px}
+.att-play,.att-file{display:flex;align-items:center;gap:10px;min-height:44px;color:inherit;text-align:left}
+.att-play{font-weight:600}.att-file b{display:block}.att-file small{display:block;opacity:.7}
+.att-note{font-size:13px;opacity:.8;margin-bottom:4px}
+.emoji-row{display:flex;justify-content:space-between;gap:6px;margin-bottom:14px}
+.emoji-row button{width:48px;height:48px;border-radius:50%;font-size:24px;background:var(--sf2)}
+.emoji-row button.sel{box-shadow:inset 0 0 0 2px var(--bl);background:var(--tint)}
+.replybar{display:flex;align-items:center;gap:8px;padding:8px 12px;margin-bottom:8px;border-left:3px solid var(--ye);border-radius:8px;background:var(--sf2);font-size:13px}
+.replybar b,.replybar span{display:block}.replybar span{color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recbar{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 8px}
+.recdot{width:10px;height:10px;border-radius:50%;background:var(--bad);animation:dot 1s ease-in-out infinite}
+.composer .icon-btn{flex:none}

@@ -62,3 +62,16 @@
   const rand = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((v) => v.toString(16).padStart(2, '0')).join('');
   window.e2e = { K, newPair, shared, seal, open, safety, b64, unb64, rand, ok: !!(window.crypto && crypto.subtle) };
 })();
+
+// A message's text can carry a quoted reply and an attachment. Plain messages stay plain text, so older clients keep working;
+// the others are a small JSON envelope inside the encrypted text, which every client knows how to open.
+(function () {
+  const unpack = (t) => {
+    if (typeof t === 'string' && t.charCodeAt(0) === 123 && t.indexOf('"allov":1') === 1) {
+      try { const o = JSON.parse(t); if (o && o.allov === 1) return { text: String(o.text || ''), quote: o.q || null, att: o.a || null }; } catch (e) {}
+    }
+    return { text: t, quote: null, att: null };
+  };
+  const pack = (text, quote, att) => (quote || att ? JSON.stringify({ allov: 1, text, q: quote || undefined, a: att || undefined }) : text);
+  window.ChatEnv = { pack, unpack };
+})();
