@@ -6,8 +6,14 @@
   const MAX_AGE = 8 * 864e5; // chats never live longer than 7 days
   let dbp = null;
   const db = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('allov-sync', 1);
-    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('meta'); d.createObjectStore('msgs', { keyPath: 'id' }).createIndex('t', 'thread_id'); };
+    const r = indexedDB.open('allov-sync', 2);
+    r.onupgradeneeded = (e) => {
+      const d = r.result;
+      if (e.oldVersion === 1) { r.transaction.objectStore('meta').clear(); r.transaction.objectStore('msgs').clear(); } // fetch everything again so chat settings are included
+      if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta');
+      if (!d.objectStoreNames.contains('msgs')) d.createObjectStore('msgs', { keyPath: 'id' }).createIndex('t', 'thread_id');
+      if (!d.objectStoreNames.contains('threads')) d.createObjectStore('threads', { keyPath: 'id' });
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   }));
   const tx = async (stores, mode, fn) => {
@@ -16,13 +22,18 @@
   };
   const getMeta = (k) => tx('meta', 'readonly', (t) => t.objectStore('meta').get(k)).catch(() => undefined);
   const byThread = (id) => tx('msgs', 'readonly', (t) => t.objectStore('msgs').index('t').getAll(id)).catch(() => []);
-  const clearAll = () => tx(['msgs', 'meta'], 'readwrite', (t) => { t.objectStore('msgs').clear(); t.objectStore('meta').clear(); });
-  const write = (msgs, gone, cursor) => tx(['msgs', 'meta'], 'readwrite', (t) => {
-    const ms = t.objectStore('msgs');
-    msgs.forEach((m) => ms.put({ id: m.id, thread_id: m.thread_id, side: m.side, body: m.body, ts: m.ts, cid: m.cid, read: !!m.read }));
-    gone.forEach((id) => { const c = ms.index('t').openKeyCursor(IDBKeyRange.only(id)); c.onsuccess = () => { const cur = c.result; if (cur) { ms.delete(cur.primaryKey); cur.continue(); } }; });
+  const clearAll = () => tx(['msgs', 'meta', 'threads'], 'readwrite', (t) => { t.objectStore('msgs').clear(); t.objectStore('meta').clear(); t.objectStore('threads').clear(); });
+  // A message keeps what the chat screen needs: who it replies to, its reactions, whether it was deleted, when it disappears, its attachment.
+  const keep = (m) => ({ id: m.id, thread_id: m.thread_id, side: m.side, body: m.body, ts: m.ts, cid: m.cid, read: !!m.read, reply_to: m.reply_to || null, deleted: !!m.deleted, expires_at: m.expires_at || null, attach: m.attach || null, reactions: m.reactions || [] });
+  const write = (msgs, gone, cursor, threads) => tx(['msgs', 'meta', 'threads'], 'readwrite', (t) => {
+    const ms = t.objectStore('msgs'), ts = t.objectStore('threads');
+    msgs.forEach((m) => ms.put(keep(m)));
+    (threads || []).forEach((x) => ts.put({ id: x.id, pinned: !!x.pinned, muted: !!x.muted, disappear_secs: x.disappear_secs || 0 }));
+    gone.forEach((id) => { ts.delete(id); const c = ms.index('t').openKeyCursor(IDBKeyRange.only(id)); c.onsuccess = () => { const cur = c.result; if (cur) { ms.delete(cur.primaryKey); cur.continue(); } }; });
     t.objectStore('meta').put(cursor, 'cursor');
   });
+  const allThreads = () => tx('threads', 'readonly', (t) => t.objectStore('threads').getAll()).catch(() => []);
+  const allMessages = () => tx('msgs', 'readonly', (t) => t.objectStore('msgs').getAll()).catch(() => []);
 
   // Asks the server for everything after the saved cursor, page by page, and saves it. Resolves to true if anything arrived.
   let running = null;
@@ -36,7 +47,7 @@
         if (r.reset) { await clearAll(); cursor = 0; changed = true; if (++resets > 1) break; continue; }
         const msgs = r.messages || [], gone = r.gone || [];
         if (msgs.length || gone.length || (r.threads || []).length) changed = true;
-        await write(msgs, gone, r.cursor);
+        await write(msgs, gone, r.cursor, r.threads || []);
         cursor = r.cursor;
         if (!r.more || ++pages > 60) break;
       }
@@ -51,7 +62,7 @@
     const m = String(url).match(/^\/api\/(t|m)\/(\d+)\/state(?:\?|$)/); if (!m) return null;
     const id = Number(m[2]), msgs = (await byThread(id)).sort((a, b) => a.id - b.id);
     if (!msgs.length) return null;
-    const out = (msgs).map((x) => ({ id: x.id, side: x.side, body: x.body, ts: x.ts, is_read: !!x.read, cid: x.cid }));
+    const out = msgs.filter((x) => !x.expires_at || new Date(x.expires_at) > new Date()).map((x) => ({ id: x.id, side: x.side, body: x.body, ts: x.ts, is_read: !!x.read, cid: x.cid, reply_to: x.reply_to, deleted: x.deleted, expires_at: x.expires_at, attach: x.attach, reactions: x.reactions }));
     if (base) { base.messages = out; return base; }
     const list = window.AllovCache && (await window.AllovCache.peek('/api/chats'));
     const t = list && list.find((x) => x.id === id && (x.role === 'owner') === (m[1] === 't'));
@@ -62,5 +73,7 @@
 
   // Old rows go on start-up, and everything goes when the person signs out (native.js wipes the cache the same way).
   tx('msgs', 'readwrite', (t) => { const c = t.objectStore('msgs').openCursor(); c.onsuccess = () => { const cur = c.result; if (cur) { if (!cur.value.ts || Date.now() - new Date(cur.value.ts) > MAX_AGE) cur.delete(); cur.continue(); } }; return c; }).catch(() => {});
-  window.AllovOffline = { sync, synth, clear: clearAll };
+  // pinned, muted and the disappear timer of every chat, as the sync feed last said. Pin and mute follow the account to every device.
+  const threadPrefs = async () => { const m = new Map(); (await allThreads()).forEach((t) => m.set(t.id, t)); return m; };
+  window.AllovOffline = { sync, synth, clear: clearAll, threadPrefs, allMessages };
 })();
