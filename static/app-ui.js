@@ -12,10 +12,8 @@
     return j;
   };
   let chatCode = null;
-  const needChat = () => chatCode || (chatCode = new Promise((res, rej) => {
-    if (window.mountChat) return res();
-    const s = document.createElement('script'); s.src = '/static/chat.js'; s.onload = () => res(); s.onerror = () => { chatCode = null; rej(new Error('The chat screen could not be loaded')); }; document.head.append(s);
-  }));
+  const loadScript = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = () => res(); s.onerror = () => rej(new Error('The chat screen could not be loaded')); document.head.append(s); });
+  const needChat = () => chatCode || (chatCode = (async () => { if (!window.mountChat) await loadScript('/static/chat.js'); if (!window.ChatRich) await loadScript('/static/chat-rich.js'); })().catch((e) => { chatCode = null; throw e; }));
   const peek = (u) => (window.AllovCache ? window.AllovCache.peek(u) : Promise.resolve(null));
   const $ = (id) => document.getElementById(id);
   const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
@@ -25,10 +23,12 @@
   const ttlText = (h) => (TTL.find((x) => x[0] === h) || [0, h + ' hours'])[1];
   const te = new TextEncoder(), td = new TextDecoder();
   let pub = {}, me = '', tab = 'home', cur = null, filter = 'all', query = '', chats = [], links = [], chatsLoaded = false, linksLoaded = false, linkCid = null, busy = false;
-  let pins = new Set(JSON.parse(localStorage.getItem('pins') || '[]'));
+  // Pinned and muted chats are saved in the account, so they follow you to every device (the sync feed carries them).
+  let tp = new Map();
+  const isPinned = (t) => !!(tp.get(t.id) && tp.get(t.id).pinned), isMuted = (t) => !!(tp.get(t.id) && tp.get(t.id).muted);
+  const loadPrefs = async () => { if (window.AllovOffline) { try { tp = await window.AllovOffline.threadPrefs(); } catch (e) {} } };
   const origin = () => pub.base_url || (A && A.server()) || location.origin;
   const host = () => { try { return new URL(origin()).host; } catch (e) { return location.host; } };
-  const savePins = () => localStorage.setItem('pins', JSON.stringify([...pins]));
 
   const ago = (ts) => { const s = (Date.now() - new Date(ts)) / 1000; if (s < 60) return 'now'; if (s < 3600) return Math.floor(s / 60) + 'm'; if (s < 86400) return Math.floor(s / 3600) + 'h'; return Math.floor(s / 86400) + 'd'; };
   const initials = (n) => { const w = String(n || '?').trim().split(/\s+/); return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2)).toUpperCase(); };
@@ -83,7 +83,8 @@
   function rowEl(t) {
     const own = t.role === 'owner', b = el('button', 'row-item'), m = el('div', 't'), nm = el('b', null, t.peer), p = el('span', 'p'), r = el('span', 'r');
     if (!own) nm.append(' ', el('span', 'chip', 'Joined'));
-    if (pins.has(t.id)) { const pn = el('span'); pn.innerHTML = I('pin', 's'); pn.setAttribute('role', 'img'); pn.setAttribute('aria-label', 'Pinned'); nm.append(' ', pn); }
+    if (isPinned(t)) { const pn = el('span'); pn.innerHTML = I('pin', 's'); pn.setAttribute('role', 'img'); pn.setAttribute('aria-label', 'Pinned'); nm.append(' ', pn); }
+    if (isMuted(t)) { const mu = el('span'); mu.innerHTML = I('mute', 's'); mu.setAttribute('role', 'img'); mu.setAttribute('aria-label', 'Muted'); nm.append(' ', mu); }
     if (t.queued) { p.innerHTML = I('clock', 's'); p.append('Sending: ' + (t.queued === true ? 'waiting for a connection' : t.queued)); }
     else p.append(t.label + ' \u00b7 ' + (own && t.status === 'pending' ? 'Request: ' : '') + (t.text || ''));
     m.append(nm, p);
@@ -92,7 +93,7 @@
     else if (own && t.status === 'pending') { const d = el('span', 'dot'); d.setAttribute('role', 'img'); d.setAttribute('aria-label', 'New request'); r.append(d); }
     b.append(el('span', hue(t.peer), initials(t.peer)), m, r);
     let timer = 0, held = false;
-    const down = () => { held = false; timer = setTimeout(() => { held = true; haptic('select'); if (pins.has(t.id)) pins.delete(t.id); else pins.add(t.id); savePins(); toast(pins.has(t.id) ? 'Pinned' : 'Unpinned'); paintChats(); paintHome(); }, 600); };
+    const down = () => { held = false; timer = setTimeout(() => { held = true; haptic('select'); rowMenu(t); }, 600); };
     const up = () => clearTimeout(timer);
     b.addEventListener('touchstart', down, { passive: true }); b.addEventListener('touchend', up); b.addEventListener('touchmove', up, { passive: true }); b.addEventListener('touchcancel', up);
     b.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -104,6 +105,46 @@
     d.innerHTML = '<svg width="96" height="72" viewBox="0 0 96 72" fill="none" aria-hidden="true"><rect x="6" y="6" width="56" height="34" rx="12" fill="#E9EFFA"/><rect x="34" y="32" width="56" height="34" rx="12" fill="#183FAD"/><circle cx="48" cy="49" r="3" fill="#fff"/><circle cx="62" cy="49" r="3" fill="#fff"/><circle cx="76" cy="49" r="3" fill="#fff"/></svg>';
     d.append(el('p', null, text)); if (sub) d.append(el('p', 'mut', sub)); return d;
   }
+  // Press and hold a chat: pin it to the top, or mute it. Both are kept in the account.
+  function rowMenu(t) {
+    sheet(t.peer, (box, close) => {
+      const list = el('div', 'opts');
+      const add = (label, patch) => { const b = el('button', 'btn soft wide', label); b.type = 'button'; b.onclick = async () => { close(); await setChatPref(t, patch); }; list.append(b); };
+      add(isPinned(t) ? 'Unpin' : 'Pin to the top', { pinned: !isPinned(t) });
+      add(isMuted(t) ? 'Unmute' : 'Mute notifications', { muted: !isMuted(t) });
+      box.append(list);
+    });
+  }
+  async function setChatPref(t, patch) {
+    const old = tp.get(t.id) || { id: t.id, pinned: false, muted: false };
+    tp.set(t.id, Object.assign({}, old, patch)); paintChats(); paintHome(); // shown at once, and put back if the server says no
+    try { await api('/api/chats/' + t.id + '/prefs', patch); toast(patch.pinned === true ? 'Pinned' : patch.pinned === false ? 'Unpinned' : patch.muted ? 'Muted' : 'Unmuted'); }
+    catch (e) { tp.set(t.id, old); paintChats(); paintHome(); toast(e.message); }
+  }
+  // Search inside messages: the saved messages are opened here, on the phone, and matched against what was typed. Nothing is sent anywhere.
+  let hits = [], hitTimer = 0; const plain = new Map();
+  async function searchMessages(q) {
+    if (!window.AllovOffline || q.length < 2) { hits = []; return; }
+    const all = await window.AllovOffline.allMessages(), by = new Map(chats.map((t) => [t.id, t])), lq = q.toLowerCase(), out = [];
+    all.sort((a, b) => new Date(b.ts) - new Date(a.ts));
+    for (const m of all) {
+      const t = by.get(m.thread_id); if (!t || m.deleted) continue;
+      let txt = plain.get(m.id);
+      if (txt === undefined) {
+        try { const raw = t.e2e ? await (async () => { const k = await keyFor(t); return k ? e2e.open(k, m.body, m.side) : ''; })() : m.body; txt = ChatEnv.unpack(raw).text; } catch (e) { txt = ''; }
+        plain.set(m.id, txt);
+      }
+      if (txt && txt.toLowerCase().includes(lq)) { out.push({ t, text: txt, ts: m.ts, id: m.id }); if (out.length >= 30) break; }
+    }
+    hits = out;
+  }
+  function hitRow(h) {
+    const b = el('button', 'row-item'), m = el('div', 't'), p = el('span', 'p'), r = el('span', 'r');
+    const i = h.text.toLowerCase().indexOf(query.trim().toLowerCase()), from = Math.max(0, i - 24);
+    p.textContent = (from ? '\u2026' : '') + h.text.slice(from, from + 90);
+    m.append(el('b', null, h.t.peer + ' \u00b7 ' + h.t.label), p); r.append(el('time', null, ago(h.ts)));
+    b.append(el('span', hue(h.t.peer), initials(h.t.peer)), m, r); b.onclick = () => openChat(h.t); return b;
+  }
   function paintChats() {
     const box = $('threads'); if (!box) return;
     const unread = chats.filter((t) => t.unread > 0).length;
@@ -114,20 +155,21 @@
     box.textContent = '';
     if (!chatsLoaded) { box.append(skel(4)); return; }
     const q = query.trim().toLowerCase();
-    const shown = chats.filter((t) => (filter === 'all' || (filter === 'unread' && t.unread > 0) || (filter === 'pinned' && pins.has(t.id)) || (filter === 'guests' && t.role === 'owner'))
+    const shown = chats.filter((t) => (filter === 'all' || (filter === 'unread' && t.unread > 0) || (filter === 'pinned' && isPinned(t)) || (filter === 'guests' && t.role === 'owner'))
       && (!q || (t.peer + ' ' + t.label + ' ' + (t.text || '')).toLowerCase().includes(q)));
-    shown.sort((a, b) => (pins.has(b.id) - pins.has(a.id)) || (new Date(b.last_at) - new Date(a.last_at)));
-    if (!shown.length) box.append(chats.length ? emptyList(q ? 'No chats match that.' : filter === 'pinned' ? 'Nothing pinned yet.' : 'Nothing here.', filter === 'pinned' ? 'Press and hold a chat to pin it.' : '') : emptyList('No chats yet. Make a link and share it to get started.'));
+    shown.sort((a, b) => (isPinned(b) - isPinned(a)) || (new Date(b.last_at) - new Date(a.last_at)));
+    if (!shown.length && !(q && hits.length)) box.append(chats.length ? emptyList(q ? 'No chats match that.' : filter === 'pinned' ? 'Nothing pinned yet.' : 'Nothing here.', filter === 'pinned' ? 'Press and hold a chat to pin it.' : '') : emptyList('No chats yet. Make a link and share it to get started.'));
     shown.forEach((t) => box.append(rowEl(t)));
+    if (q && hits.length) { const h = el('h2', null, 'In messages'); h.style.cssText = 'font-size:15px;color:var(--mut);margin:16px 0 4px'; box.append(h); hits.forEach((x) => box.append(hitRow(x))); }
   }
   const decorate = (ts) => Promise.all(ts.map(async (t) => { t.text = t.preview ? await previewOf(t) : ''; t.queued = await queuedOf(t) || false; }));
-  const unreadBadge = (ts) => ts.reduce((n, t) => n + Number(t.unread), 0) + ts.filter((t) => t.role === 'owner' && t.status === 'pending').length;
+  const unreadBadge = (ts) => ts.reduce((n, t) => n + (isMuted(t) ? 0 : Number(t.unread)), 0) + ts.filter((t) => t.role === 'owner' && t.status === 'pending').length;
   let inflight = false;
   async function loadChats() {
     if (inflight) return; inflight = true;
     try {
       let ts; try { ts = await api('/api/chats'); } catch (e) { if (e.status === 401) location.replace('/app'); return; }
-      await decorate(ts);
+      await decorate(ts); await loadPrefs();
       chats = ts; chatsLoaded = true; setBadge(unreadBadge(ts));
       paintChats(); paintHome();
     } finally { inflight = false; }
@@ -149,7 +191,7 @@
     cur = t.id; haptic('select'); document.body.classList.add('chat-open');
     try { await needChat(); } catch (e) { toast(e.message); closeChat(); return; }
     if (cur !== t.id) return; // closed again while the code was loading
-    mountChat($('chatview'), (t.role === 'owner' ? '/api/t/' : '/api/m/') + t.id, t.role === 'owner' ? 'o' : 'v', closeChat, closeChat);
+    mountChat($('chatview'), (t.role === 'owner' ? '/api/t/' : '/api/m/') + t.id, t.role === 'owner' ? 'o' : 'v', closeChat, closeChat, { rich: true });
     loadChatsSoon();
   }
   function closeChat() {
@@ -186,7 +228,7 @@
     const list = el('div', 'list');
     if (!chatsLoaded) list.append(skel(3));
     else if (!chats.length) list.append(emptyList('No chats yet.', 'Share a link and they will show up here.'));
-    else chats.slice().sort((a, b) => (pins.has(b.id) - pins.has(a.id)) || (new Date(b.last_at) - new Date(a.last_at))).slice(0, 3).forEach((t) => list.append(rowEl(t)));
+    else chats.slice().sort((a, b) => (isPinned(b) - isPinned(a)) || (new Date(b.last_at) - new Date(a.last_at))).slice(0, 3).forEach((t) => list.append(rowEl(t)));
     box.append(head, panel, stats, cta, el('h2', null, 'Recent'), list); box.lastChild.previousSibling.style.marginTop = '24px';
     paintConn();
     let vs = 'unsupported'; try { vs = await vault.state(); } catch (e) {}
@@ -377,9 +419,12 @@
   // ---------- search ----------
   $('srchbtn').onclick = () => {
     const open = $('srchbox').hidden; $('srchbox').hidden = !open; $('srchbtn').setAttribute('aria-expanded', String(open));
-    if (open) $('srchin').focus(); else { $('srchin').value = ''; query = ''; paintChats(); }
+    if (open) $('srchin').focus(); else { $('srchin').value = ''; query = ''; hits = []; paintChats(); }
   };
-  $('srchin').oninput = (e) => { query = e.target.value; paintChats(); };
+  $('srchin').oninput = (e) => {
+    query = e.target.value; paintChats(); clearTimeout(hitTimer);
+    hitTimer = setTimeout(async () => { const q = query.trim(); await searchMessages(q); if (q === query.trim()) paintChats(); }, 250);
+  };
 
   // ---------- start ----------
   // Opens from what the phone saved last time, so the screen is there at once, then brings it up to date from the server.
@@ -397,7 +442,7 @@
     if (cm && cm.username) {
       pub = cp || {}; me = cm.username;
       if (cl) { links = cl; linksLoaded = true; }
-      if (cc) { try { await decorate(cc); chats = cc; chatsLoaded = true; setBadge(unreadBadge(cc)); } catch (e) {} }
+      if (cc) { try { await decorate(cc); await loadPrefs(); chats = cc; chatsLoaded = true; setBadge(unreadBadge(cc)); } catch (e) {} }
       enter();
     }
     try { pub = await api('/api/public'); } catch (e) {}
