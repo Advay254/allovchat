@@ -71,7 +71,8 @@
 
   // The key vault is never kept in the local copy: it must be current, and it is only useful online.
   // The sync feed is read live too: every page has its own cursor in the URL, and static/offline.js keeps what it needs.
-  const VAULT = /^\/api\/(?:vault|sync)(?:[\/?]|$)/;
+  // Attachment downloads are raw bytes, so they bypass the text cache as well.
+  const VAULT = /^\/api\/(?:(?:vault|sync)(?:[\/?]|$)|(?:t|m)\/\d+\/attach\/\d+)/;
   const live = async (url, init) => {
     try { const r = await timed(BASE + url, withAuth(init), 9000); if (r.status === 401) await signedOut(); return r; }
     catch (e) { return offlineErr(); }
@@ -87,7 +88,7 @@
     }
     const send = /^\/api\/(?:t|m)\/\d+\/send$/.test(url);
     try {
-      const r = await timed(BASE + url, withAuth(init), send ? 15000 : 20000);
+      const r = await timed(BASE + url, withAuth(init), send ? 15000 : /\/attach$/.test(url) ? 120000 : 20000); // photos and files take longer
       if (r.status === 401 && !SOFT401.test(url)) await signedOut();
       else if (r.ok && url === '/api/account/delete') await signedOut();
       return r;

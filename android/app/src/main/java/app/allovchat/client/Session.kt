@@ -30,6 +30,13 @@ object Session {
         prefs(c).edit().putBoolean("asked_notif", true).apply()
     }
 
+    /** App lock: ask for a fingerprint, face or screen lock when the app is opened again after a while. Off until the person turns it on. */
+    fun lockOn(c: Context): Boolean = prefs(c).getBoolean("lock", false)
+
+    fun setLock(c: Context, on: Boolean) {
+        prefs(c).edit().putBoolean("lock", on).apply()
+    }
+
     /** Signs out on this phone: forgets the token, drops queued messages and stops the background connection. */
     fun clear(c: Context) {
         prefs(c).edit().remove("token").remove("server").remove("stay").apply()
