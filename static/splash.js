@@ -2,6 +2,8 @@
 // the page, which keeps loading and drawing underneath. A tap, or the Back button, skips it. It has no logo: just the wordmark text.
 (function () {
   if (!window.AndroidApp) return;
+  // A browser driven by a test script (such as the CI flow test) skips the show: its clicks would land on the animation instead of the screen.
+  if (navigator.webdriver) return;
   try { if (sessionStorage.getItem('splash')) return; sessionStorage.setItem('splash', '1'); } catch (e) {}
   const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches;
   const css = "#splash{position:fixed;inset:0;z-index:100;background:#183FAD;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:24px;overflow:hidden;transition:opacity .25s ease;touch-action:manipulation}\n#splash .stage{position:relative;display:inline-block}\n#splash .wm{font:400 56px/1 Anton,Impact,'Arial Narrow',sans-serif;letter-spacing:.02em;color:#fff;white-space:nowrap}\n#splash .wm span{display:inline-block}#splash .wm .y{color:#F1BF0A}\n#splash .ghost{position:absolute;left:0;top:0;width:60px;height:60px;overflow:visible;pointer-events:none}\n#splash .tag{margin:22px 0 0;font-size:14px;color:rgba(255,255,255,.88)}\n#splash .drop{position:absolute;left:var(--cx,50%);top:var(--cy,50%);width:68px;height:68px;fill:#14151D;opacity:0;z-index:2;pointer-events:none}\n#splash .goo{position:absolute;inset:0;filter:url(#sp-goo);pointer-events:none;z-index:3}\n#splash .goo i{position:absolute;left:var(--cx,50%);top:var(--cy,50%);width:70px;height:70px;margin:-35px 0 0 -35px;border-radius:50%;background:#14151D;transform:scale(0)}\n";

@@ -4,20 +4,38 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.Base64
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.ComponentActivity
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import org.json.JSONObject
 import java.io.IOException
 
@@ -25,13 +43,55 @@ import java.io.IOException
  * The app is the allovchat interface, bundled inside the APK, running against the server the person typed in.
  * Everything it shows comes from the files in assets/, so it opens with no connection.
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private lateinit var web: WebView
     private lateinit var router: AssetRouter
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted && Session.notifyOn(this)) startListening()
         permissionsChanged()
+    }
+
+    // ---- attachments: the picker for photos and files, the microphone for voice notes, and saving a received file ----
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private val chooseFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data))
+        fileCallback = null
+    }
+    private var micRequest: PermissionRequest? = null
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val req = micRequest; micRequest = null
+        if (req != null) { if (granted) req.grant(req.resources) else req.deny() }
+    }
+    private var pendingSave: ByteArray? = null
+    private val createDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val bytes = pendingSave; pendingSave = null
+        val ok = try { if (uri != null && bytes != null) { contentResolver.openOutputStream(uri)?.use { it.write(bytes) }; true } else false } catch (e: Exception) { false }
+        if (::web.isInitialized && uri != null) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('allov:saved',{detail:$ok}))", null)
+    }
+
+    // ---- app lock ----
+    private lateinit var lockView: View
+    private var lockShowing = false
+    private var pausedAt = 0L
+    private var wasPaused = false
+    private fun lockSupported() = BiometricManager.from(this).canAuthenticate(BIOMETRIC_STRONG_OR_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS
+    private fun authenticate(then: (Boolean) -> Unit) {
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { then(true) }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { then(false) }
+        })
+        val info = BiometricPrompt.PromptInfo.Builder().setTitle("Unlock allovchat").setSubtitle("Use your fingerprint, face or screen lock").setAllowedAuthenticators(BIOMETRIC_STRONG_OR_CREDENTIAL).build()
+        prompt.authenticate(info)
+    }
+    private fun showLock() {
+        if (lockShowing) return
+        lockShowing = true; lockView.visibility = View.VISIBLE
+        authenticate { ok -> if (ok) { lockShowing = false; lockView.visibility = View.GONE } else lockShowing = false }
+    }
+    private fun applySecure() {
+        if (Session.lockOn(this)) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -41,7 +101,34 @@ class MainActivity : ComponentActivity() {
         router = AssetRouter { name -> assetExists(name) }
 
         web = WebView(this)
-        setContentView(web)
+        // The lock screen is a plain native view over the web view, so nothing of the app shows until it is unlocked.
+        val unlock = Button(this).apply { text = "Unlock"; setOnClickListener { showLock() } }
+        val title = TextView(this).apply { text = "allovchat is locked"; textSize = 20f; setTextColor(Color.parseColor("#14151D")); gravity = Gravity.CENTER; setPadding(0, 0, 0, 32) }
+        lockView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setBackgroundColor(Color.parseColor("#F5F8FD")); visibility = View.GONE; isClickable = true
+            addView(title); addView(unlock)
+        }
+        setContentView(FrameLayout(this).apply {
+            addView(web, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            addView(lockView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        })
+        applySecure()
+        if (Session.lockOn(this) && lockSupported()) { lockView.visibility = View.VISIBLE }
+        web.webChromeClient = object : WebChromeClient() {
+            // Photos and files for attachments. Only the app's own pages can open the picker.
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCallback?.onReceiveValue(null); fileCallback = callback
+                return try { chooseFile.launch(params.createIntent()); true } catch (e: Exception) { fileCallback = null; callback.onReceiveValue(null); false }
+            }
+
+            // The microphone, for voice notes. Android asks the person once; the page never gets more than audio.
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val audio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                if (request.origin.host != HOST || !audio || request.resources.size != 1) { request.deny(); return }
+                if (ContextCompat.checkSelfPermission(this@MainActivity, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) request.grant(request.resources)
+                else { micRequest?.deny(); micRequest = request; askMic.launch(android.Manifest.permission.RECORD_AUDIO) }
+            }
+        }
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true // also what IndexedDB needs, which keeps the offline copy of chats
@@ -101,6 +188,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppState.foreground = true
+        // Locked again after half a minute away, or when the app was closed completely.
+        if (Session.lockOn(this) && lockSupported() && (!wasPaused || SystemClock.elapsedRealtime() - pausedAt > 30000)) showLock()
+        wasPaused = false
         (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).cancelAll()
         if (Session.signedIn(this) && Session.notifyOn(this)) startListening()
         permissionsChanged() // the person may have just come back from the phone's settings
@@ -109,6 +199,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         AppState.foreground = false
+        wasPaused = true; pausedAt = SystemClock.elapsedRealtime()
         super.onPause()
     }
 
@@ -217,6 +308,28 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        /** Saves a received file where the person chooses. `b64` is the file's bytes, already decrypted in the page. */
+        @JavascriptInterface fun saveFile(name: String, mime: String, b64: String): Boolean {
+            val bytes = try { Base64.decode(b64, Base64.DEFAULT) } catch (e: Exception) { return false }
+            pendingSave = bytes
+            runOnUiThread { try { createDoc.launch(name.take(120).ifBlank { "file" }) } catch (e: Exception) { pendingSave = null } }
+            return true
+        }
+
+        @JavascriptInterface fun lockAvailable(): Boolean = lockSupported()
+        @JavascriptInterface fun lockEnabled(): Boolean = Session.lockOn(this@MainActivity)
+
+        /** Turning the lock on or off needs the fingerprint, face or screen lock once, so nobody else can change it. */
+        @JavascriptInterface fun setLock(on: Boolean) {
+            runOnUiThread {
+                if (!lockSupported()) { web.evaluateJavascript("window.dispatchEvent(new Event('allov:lock'))", null); return@runOnUiThread }
+                authenticate { ok ->
+                    if (ok) { Session.setLock(this@MainActivity, on); applySecure() }
+                    web.evaluateJavascript("window.dispatchEvent(new Event('allov:lock'))", null)
+                }
+            }
+        }
+
         @JavascriptInterface fun disableNotifications() {
             runOnUiThread {
                 Session.setNotify(this@MainActivity, false)
@@ -226,6 +339,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val BIOMETRIC_STRONG_OR_CREDENTIAL = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         const val HOST = "appassets.androidplatform.net"
         @Volatile private var current: MainActivity? = null
 
